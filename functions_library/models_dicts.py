@@ -3,8 +3,8 @@ from functions_library import neural_models, training_classes, dataset_classes
 
 model_kwargs_dict = {"type" : {"particle_hidden_sizes": [1024, 64, 64, 32, 32], "event_hidden_sizes" : [64, 64, 64, 16], "consolidation_hidden_sizes" : [32, 8], "output_size" : 1},
                      "isolation" : {"particle_hidden_sizes": [1024, 64, 32, 32], "event_hidden_sizes" : [64, 48, 48, 8], "consolidation_hidden_sizes" : [32, 32, 8], "output_size" : 1},
-                     "pt" : {"particle_hidden_sizes": [1024, 256, 256, 128, 128], "event_hidden_sizes" : [16, 16, 4], "consolidation_hidden_sizes" : [128, 128, 128, 8], "output_size" : 1},
-                     "pt_logvar" : {"particle_hidden_sizes": [1024, 256, 256, 128, 128], "event_hidden_sizes" : [16, 16, 4], "consolidation_hidden_sizes" : [128, 128, 128, 8], "output_size" : 1},
+                     "pt" : {"particle_hidden_sizes": [1024, 256, 128, 128], "event_hidden_sizes" : [64, 32, 8], "consolidation_hidden_sizes" : [64, 8], "output_size" : 1},
+                     "pt_logvar" : {"particle_hidden_sizes": [1024, 512, 512, 512, 512, 512, 256, 256], "event_hidden_sizes" : [64, 64, 64, 16], "consolidation_hidden_sizes" : [128, 128, 128, 128, 128, 8], "output_size" : 1},
                      "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
                      "phi" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
                      "origin" : {"particle_hidden_sizes": [64, 64, 16, 16, 8], "event_hidden_sizes" : [16, 8], "consolidation_hidden_sizes" : [16, 8], "output_size" : 1},
@@ -25,9 +25,9 @@ fields_dict = {"type" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "pa
 }
 
 optimizer_kwargs_dict = {"type" : {"lr" : 5e-5, "betas" : (0.65, 0.65), "eps" : 1e-07, "weight_decay" : 5e-4},
-                         "isolation" : {"lr" : 2e-5, "betas" : (0.75, 0.88), "eps" : 1e-07, "weight_decay" : 1e-3},
-                         "pt" : {"lr" : 1e-5, "betas" : (0.85, 0.95), "eps" : 1e-07, "weight_decay" : 1e-5},
-                         "pt_logvar" : {"lr" : 1e-2, "betas" : (0.50, 0.95), "eps" : 1e-07, "weight_decay" : 1e-7},
+                         "isolation" : {"lr" : 2e-4, "betas" : (0.90, 0.75), "eps" : 1e-07, "weight_decay" : 1e-4},
+                         "pt" : {"lr" : 1e-4, "betas" : (0.85, 0.80), "eps" : 1e-07, "weight_decay" : 1e-7},
+                         "pt_logvar" : {"lr" : 5e-4, "betas" : (0.50, 0.95), "eps" : 1e-07, "weight_decay" : 1e-7},
                          "eta" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "phi" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "origin" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
