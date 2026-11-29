@@ -477,13 +477,13 @@ def _test_optimization(optuna_res : str | Path):
 
     for trial in top_results:
         params = trial["params"]
-        #model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [1024] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
-        #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
-        #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [8]
-        optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
-        optimizer_kwargs_dict[variables[0]]["betas"] = (params['beta1'], params['beta2'])
-        optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
-        npy_lr_modify = True
+        model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [1024] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
+        model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
+        model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [8]
+        #optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
+        #optimizer_kwargs_dict[variables[0]]["betas"] = (params['beta1'], params['beta2'])
+        #optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
+        #npy_lr_modify = True
 
         losses = []
         for _ in range(3):
