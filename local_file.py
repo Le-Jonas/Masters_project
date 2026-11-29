@@ -115,8 +115,8 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 loss_function = loss_class,
                 optimizer_class = torch.optim.Adam,
                 optimizer_kwargs = optimizer_kwargs,
-                batch_size = 2048,
-                num_workers = 6,
+                batch_size = 4096,
+                num_workers = 0,
                 exclude_features = ["truth"],
                 exclude_fields = valid_fields,
                 y_source = "egammas",
@@ -139,6 +139,9 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 means_library_path = f"./means_library",
                 z_pid = (True, f"./models_library/model_type.pth", f"./models_library/model_isolation.pth"),
                 epoch_callback = epoch_callback,
+                prefetch_factor = None,
+                persistent_workers = False,
+                npy_training = npy_training,
             )            
 
             if save_model:
@@ -222,8 +225,8 @@ def _write(write_string):
     if write_string == "data_to_subset":
         file_lists = [[h5_files_egam1, "sig"], [h5_files_egam7, "bkg"], [h5_files_data, "data"]]
         for list in file_lists:
-            y_field = ["passiso_Loose_VarRad"]
-            fallback_field = ["passiso_Loose_VarRad"]
+            y_field = ["truthOrigin", "pt", "eta", "phi", "z0", "sig_z0"]
+            fallback_field = ["passid_Loose", "pt", "eta", "phi", "z0", "sig_z0"]
             data_loading.save_data_subset(
                 list[0],
                 subset_path,
@@ -234,6 +237,7 @@ def _write(write_string):
                 sample_size = 50_000,
                 y_field = y_field,
                 fallback_field = fallback_field,
+                z_pair = True,
             )
     print("Writing completed successfully.")
     return 1
@@ -390,32 +394,32 @@ def _optimize(n_trials: int):
     def objective(trial):
         global npy_lr_modify
         # Define the hyperparameter search space
-        if True:
-            learning_rate = trial.suggest_float('learning_rate', 1e-8, 1e-3, log=True)
-            #beta1 = trial.suggest_float('beta1', 0.25, 1.0)
-            #beta2 = trial.suggest_float('beta2', 0.50, 1.0)
-            #weight_decay = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
+        if False:
+            learning_rate = trial.suggest_float('learning_rate', 5e-6, 1e-2, log=True)
+            beta1 = trial.suggest_float('beta1', 0.25, 1.0)
+            beta2 = trial.suggest_float('beta2', 0.50, 1.0)
+            weight_decay = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
 
             optimizer_kwargs_dict[variables[0]]["lr"] = learning_rate
-            #optimizer_kwargs_dict[variables[0]]["betas"] = (beta1, beta2)
-            #optimizer_kwargs_dict[variables[0]]["weight_decay"] = weight_decay
+            optimizer_kwargs_dict[variables[0]]["betas"] = (beta1, beta2)
+            optimizer_kwargs_dict[variables[0]]["weight_decay"] = weight_decay
 
             npy_lr_modify = True
 
-        if False:
-            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 64, 512, step=64)
+        if True:
+            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 8, 64, step=8)
             event_hidden_sizes = trial.suggest_int('event_hidden_sizes', 8, 64, step=8)
-            consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 32, min(256, particle_hidden_sizes//2), step=32)
-            particle_hidden_length = trial.suggest_int('particle_hidden_length', 1, 6)
+            consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 4, min(256, particle_hidden_sizes//2), step=4)
+            particle_hidden_length = trial.suggest_int('particle_hidden_length', 1, 3)
             event_hidden_length = trial.suggest_int('event_hidden_length', 1, 3)
             consolidation_hidden_length = trial.suggest_int('consolidation_hidden_length', 1, 5)
 
-            model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [1024] + [particle_hidden_sizes] * particle_hidden_length + [particle_hidden_sizes // 2] * 2
+            model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [64] + [particle_hidden_sizes] * particle_hidden_length + [particle_hidden_sizes // 2] * 2
             model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [event_hidden_sizes] * event_hidden_length + [event_hidden_sizes // 4]
             model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [consolidation_hidden_sizes] * consolidation_hidden_length + [8]
 
         
-        return _train(15, save_model = False, trial=trial)
+        return _train(10, save_model = False, trial=trial)
 
     study = opt.create_study(
         direction='minimize',
@@ -506,18 +510,16 @@ if __name__ == "__main__":
 
     npy_training = "./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = True
-    variables = ["isolation"]
+    variables = ["origin"]
 
     time_start = time.perf_counter()
-    #for i in range(3):
-    #    loss = _train(20, save_model=False)
-    #    print(f"Run {i+1} - Loss: {loss:.6f}")
-    #_write("data_to_subset")
+    _write("data_to_subset")
+    #_train(30, save_model=True)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)
-    _optimize(10)
-    #_test_optimization("./optuna_results")
+    _optimize(30)
+    _test_optimization("./optuna_results")
     time_end = time.perf_counter()
     print(f"Total execution time: {time_end - time_start:.2f} seconds")
 

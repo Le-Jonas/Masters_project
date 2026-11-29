@@ -306,7 +306,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
     skip_batch = False
 
     if z_pid[0]:
-        print("using z_pid", end='\r')
+        #print("using z_pid", end='\r')
         origin_inputs = targets[:, :, 4:]
         pt_eta_phi = targets[:, :, 1:4]
         targets = targets[:, :, 0]
@@ -317,7 +317,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         targets[domain_targets == 1, 0], targets[domain_targets == 1, 1] = z_mass_mask[domain_targets == 1], z_mass_mask[domain_targets == 1]
 
         mean_t, std_t = _move_to_device(norm_target, device)
-        mean_t, std_t = mean_t[4:-1], std_t[4:-1]
+        mean_t, std_t = mean_t[4:], std_t[4:]
 
     elif mask_model is not None:
         if targets.ndim != 2 or targets.shape[-1] < 2:
@@ -400,9 +400,12 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         origin_inputs = _normalize_inputs(origin_inputs, mean_t, std_t)
         origin_inputs = _function_on_inputs(torch.nan_to_num, origin_inputs, (), {'nan': 0.0, 'posinf': 0.0, 'neginf': 0.0})
 
-        type_inputs = (_call_with_inputs(z_pid[1], inputs[0], eventwise_features) / 8.0, _call_with_inputs(z_pid[1], inputs[1], eventwise_features) / 8.0)
-        isolation_inputs = (_call_with_inputs(z_pid[2], inputs[0], eventwise_features) / 8.0, _call_with_inputs(z_pid[2], inputs[1], eventwise_features) / 8.0)
-        inputs = (torch.column_stack((origin_inputs[0], type_inputs[0], isolation_inputs[0])), torch.column_stack((origin_inputs[1], type_inputs[1], isolation_inputs[1])))
+        type_inputs = (_call_with_inputs(z_pid[1], inputs[0], eventwise_features) / 5.0, _call_with_inputs(z_pid[1], inputs[1], eventwise_features) / 5.0)
+        isolation_inputs = (_call_with_inputs(z_pid[2], inputs[0], eventwise_features) / 5.0, _call_with_inputs(z_pid[2], inputs[1], eventwise_features) / 5.0)
+        inputs = (
+            torch.column_stack((origin_inputs[:, 0], type_inputs[0], isolation_inputs[0])),
+            torch.column_stack((origin_inputs[:, 1], type_inputs[1], isolation_inputs[1])),
+        )
 
     elif mask_model is not None:
         mask = _predict_mask(mask_model, inputs, eventwise_features)
@@ -438,6 +441,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         eventwise_features = eventwise_features[mask][target_mask]
 
     return inputs, eventwise_features, targets, domain_targets, skip_batch
+
 
 def train_model(
         model : torch.nn.Module, 
@@ -970,6 +974,11 @@ def compressed_training_function(
     train_size_egam = int((1 - validation_split) * len(h5_files))
     train_size_data = int((1 - validation_split) * len(mix_files))
 
+    if dataset_class == dataset_classes.ZPairDataset:
+        z_pair = True
+    else:
+        z_pair = False
+
     mean_dataset = dataset_classes.H5EgammaDataset(
         h5_files[0],
         #mix_files=mix_files[:train_size_data],
@@ -997,14 +1006,16 @@ def compressed_training_function(
             npy_training,
             "egammas",
             target_column = y_field,
-            dataset_type = "training"
+            dataset_type = "training",
+            z_pair = z_pair
         )
 
         val_dataset = dataset_classes.NPYDataset(
             npy_training,
             "egammas",
             target_column = y_field,
-            dataset_type = "validation"
+            dataset_type = "validation",
+            z_pair = z_pair
         )
 
     else:
@@ -1073,7 +1084,7 @@ def compressed_training_function(
         isolation_model.load_state_dict(torch.load(z_pid[2], map_location=device))
 
         target_fields = [field for field in train_dataset.y_fields]
-        particle_size = len(target_fields) - 3
+        particle_size = len(target_fields) - 2
         embedding_size = model_kwargs["particle_hidden_sizes"][-1] * 2 + model_kwargs["event_hidden_sizes"][-1]
     elif dataset_class == dataset_classes.ZPairDataset:
         particle_size = len(particle_fields) // 2

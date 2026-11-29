@@ -208,16 +208,7 @@ class ParticlePairNetwork(nn.Module):
 
         consolidation_layers = []
         last_size = 2 * particle_hidden_sizes[-1] + event_hidden_sizes[-1]
-        for i in range(len(consolidation_hidden_sizes)):
-            hidden_size = consolidation_hidden_sizes[i]
-            if i - 1 == len(consolidation_hidden_sizes):
-                consolidation_layers.extend([
-                    nn.Linear(last_size, hidden_size),
-                    nn.LayerNorm(hidden_size),
-                    nn.SiLU(),
-                    nn.Linear(hidden_size, output_size)
-                ])
-                break
+        for hidden_size in consolidation_hidden_sizes:
             consolidation_layers.extend([
                 nn.Linear(last_size, hidden_size),
                 nn.LayerNorm(hidden_size),
@@ -225,7 +216,7 @@ class ParticlePairNetwork(nn.Module):
                 nn.Dropout(0.15),
             ])
             last_size = hidden_size
-        
+        consolidation_layers.append(nn.Linear(last_size, output_size))
 
         self.classifier = nn.Sequential(*consolidation_layers)
 

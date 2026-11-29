@@ -1453,15 +1453,28 @@ class H5EgammaDatasetWrapper(Dataset):
 
 class NPYDataset(Dataset):
     """
-    Simple dataset class for loading data from a NumPy .npy file. Each row in the .npy file is expected to contain features and a target variable, with the last column representing the target.
+    Load feature arrays and target CSVs saved by ``save_data_subset``.
 
-    Arguments:
-    - npy_file_path (str): The path to the .npy file.
-    - csv_target_path (str): The path to the .csv file containing the target values.
-    - target_column (str): The name of the column in the .csv file containing the target values.
+    With ``z_pair=True``, each sample is returned as two lepton feature tensors,
+    eventwise features, paired targets, and a domain target.
     """
-    def __init__(self, library_path : str | Path, data_type : str, target_column : list[str] | None = None, event_length : int = 6, dataset_type : str = "all", validation_split : int = 0.25, source : str = "all") -> None:
+    def __init__(
+        self,
+        library_path: str | Path,
+        data_type: str,
+        target_column: list[str] | None = None,
+        event_length: int = 6,
+        dataset_type: str = "all",
+        validation_split: int = 0.25,
+        source: str = "all",
+        z_pair: bool = False,
+    ) -> None:
         library_path = Path(library_path)
+        if not isinstance(z_pair, bool):
+            raise TypeError("z_pair must be a boolean.")
+        if z_pair:
+            data_type = "z_pairs"
+
         signal_npy_path = library_path / f"sig_input_{data_type}_subset.npy"
         background_npy_path = library_path / f"bkg_input_{data_type}_subset.npy"
         data_npy_path = library_path / f"data_input_{data_type}_subset.npy"
@@ -1487,11 +1500,71 @@ class NPYDataset(Dataset):
         new_length = np.sum(mask)
 
 
-        if target_column is None:
+        self.z_pair = z_pair
+        if z_pair:
+            if target_column is None:
+                target_names = list(signal_targets.dtype.names or ())
+                lepton1_fields = [
+                    name[len("lepton1_"):]
+                    for name in target_names
+                    if name.startswith("lepton1_")
+                ]
+                lepton2_fields = [
+                    name[len("lepton2_"):]
+                    for name in target_names
+                    if name.startswith("lepton2_")
+                ]
+                if not lepton1_fields or lepton1_fields != lepton2_fields:
+                    raise ValueError(
+                        "ZPair target CSV columns must contain matching "
+                        "lepton1_ and lepton2_ fields."
+                    )
+            else:
+                lepton1_fields = []
+                for field in target_column:
+                    if field.startswith("lepton1_"):
+                        field = field[len("lepton1_"):]
+                    elif field.startswith("lepton2_"):
+                        field = field[len("lepton2_"):]
+                    lepton1_fields.append(field)
+                if not lepton1_fields:
+                    raise ValueError("target_column must select at least one field.")
+
+            self.y_fields = lepton1_fields
+
+            def _paired_targets(targets: np.ndarray) -> np.ndarray:
+                available_fields = set(targets.dtype.names or ())
+                lepton1_columns = [f"lepton1_{field}" for field in lepton1_fields]
+                lepton2_columns = [f"lepton2_{field}" for field in lepton1_fields]
+                missing_fields = [
+                    field
+                    for field in lepton1_columns + lepton2_columns
+                    if field not in available_fields
+                ]
+                if missing_fields:
+                    raise ValueError(
+                        "ZPair target CSV is missing selected columns: "
+                        f"{missing_fields}"
+                    )
+                selected_targets = targets[mask]
+                lepton1_targets = np.column_stack(
+                    [selected_targets[field] for field in lepton1_columns]
+                )
+                lepton2_targets = np.column_stack(
+                    [selected_targets[field] for field in lepton2_columns]
+                )
+                return np.stack((lepton1_targets, lepton2_targets), axis=1)
+
+            signal_targets = _paired_targets(signal_targets)
+            background_targets = _paired_targets(background_targets)
+            data_targets = _paired_targets(data_targets)
+        elif target_column is None:
+            self.y_fields = list(signal_targets.dtype.names or ())
             signal_targets = structured_to_unstructured(signal_targets[mask])
             background_targets = structured_to_unstructured(background_targets[mask])
             data_targets = structured_to_unstructured(data_targets[mask])
         else:
+            self.y_fields = target_column
             signal_targets = structured_to_unstructured(signal_targets[target_column][mask])
             background_targets = structured_to_unstructured(background_targets[target_column][mask])
             data_targets = structured_to_unstructured(data_targets[target_column][mask])
@@ -1516,8 +1589,34 @@ class NPYDataset(Dataset):
         else:
             raise ValueError(f"Invalid source: {source}. Must be 'all', 'mc', or 'data'.")
 
-        particle_features = features[:, :-event_length]
-        eventwise_features = features[:, -event_length:]
+        if z_pair:
+            if event_length < 0 or event_length > features.shape[1]:
+                raise ValueError(
+                    f"event_length must be between 0 and {features.shape[1]}."
+                )
+            if event_length == 0:
+                particle_features = features
+                eventwise_features = features[:, :0]
+            else:
+                particle_features = features[:, :-event_length]
+                eventwise_features = features[:, -event_length:]
+            if particle_features.shape[1] % 2:
+                raise ValueError(
+                    "ZPair feature arrays must contain equally sized lepton "
+                    "feature blocks before the eventwise columns."
+                )
+            lepton_feature_length = particle_features.shape[1] // 2
+            self.lepton1_features = torch.tensor(
+                particle_features[:, :lepton_feature_length],
+                dtype=torch.float32,
+            )
+            self.lepton2_features = torch.tensor(
+                particle_features[:, lepton_feature_length:],
+                dtype=torch.float32,
+            )
+        else:
+            particle_features = features[:, :-event_length]
+            eventwise_features = features[:, -event_length:]
         self.features = torch.tensor(particle_features, dtype=torch.float32)
         self.eventwise_features = torch.tensor(eventwise_features, dtype=torch.float32)
 
@@ -1533,7 +1632,7 @@ class NPYDataset(Dataset):
         """
         return self.targets.shape[0]
 
-    def __getitem__(self, idx : int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, ...]:
         """
         Main read function for the dataset. It retrieves a single data row based on the provided index and returns a tuple of torch tensors for features and target variable.
 
@@ -1543,13 +1642,21 @@ class NPYDataset(Dataset):
         Returns:
         - tuple: A tuple containing the torch tensor for features and the torch tensor for the target variable.
         """
+        if self.z_pair:
+            return (
+                self.lepton1_features[idx],
+                self.lepton2_features[idx],
+                self.eventwise_features[idx],
+                self.targets[idx],
+                self.domain_targets[idx],
+            )
         features = self.features[idx]
         eventwise_features = self.eventwise_features[idx]
         target = self.targets[idx]
         domain_target = self.domain_targets[idx]
         return (features, eventwise_features, target, domain_target)
 
-    def __getitems__(self, indices : list[int]) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
+    def __getitems__(self, indices: list[int]) -> list[tuple[torch.Tensor, ...]]:
         """
         Main read function for the fully batched dataset. It retrieves multiple data rows based on the provided indices and returns a list of tuples of torch tensors for features and target variable.
         
@@ -1559,10 +1666,20 @@ class NPYDataset(Dataset):
         Returns:
         - list: A list of tuples, each containing the torch tensor for features and the torch tensor for the target variable.
         """
-        features = self.features[indices]
         eventwise_features = self.eventwise_features[indices]
         targets = self.targets[indices]
         domain_targets = self.domain_targets[indices]
+        if self.z_pair:
+            lepton1_features = self.lepton1_features[indices]
+            lepton2_features = self.lepton2_features[indices]
+            return list(zip(
+                lepton1_features,
+                lepton2_features,
+                eventwise_features,
+                targets,
+                domain_targets,
+            ))
+        features = self.features[indices]
         batch = list(zip(features, eventwise_features, targets, domain_targets))
         return batch
         

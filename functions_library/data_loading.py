@@ -1229,7 +1229,9 @@ def save_data_subset(
     include_features: list[str] | None = None,
     include_fields: dict[str, bool] | None = None,
     valid_fields: dict[str, bool] | None = None,
-    verbosity : int = 1
+    verbosity : int = 1,
+    *,
+    z_pair: bool = False,
 ) -> int:
     """
     Save a subset of data from HDF5 files to a NumPy .npy file.
@@ -1247,19 +1249,25 @@ def save_data_subset(
     - exclude_fields (dict of str to bool or None): Dictionary of fields to exclude. Default is None.
     - include_features (list of str or None): List of features to include. Default is None.
     - include_fields (dict of str to bool or None): Dictionary of fields to include. Default is None.
+    - z_pair (bool): Save lepton pairs from a ZPairDataset instead of individual
+      egammas. Pair outputs use the ``z_pairs`` filename suffix.
 
     Returns:
     - int: Returns 1 upon successful completion.
     """
     npy_file_path = Path(npy_file_path)
 
-    data_path = npy_file_path / f"{data_name}_input_egammas_subset.npy"
-    target_path = npy_file_path / f"{data_name}_target_egammas_subset.csv"
+    if not isinstance(z_pair, bool):
+        raise TypeError("z_pair must be a boolean.")
+    data_type = "z_pairs" if z_pair else "egammas"
+    data_path = npy_file_path / f"{data_name}_input_{data_type}_subset.npy"
+    target_path = npy_file_path / f"{data_name}_target_{data_type}_subset.csv"
 
     if not npy_file_path.exists():
         npy_file_path.mkdir(parents=True, exist_ok=True)
 
-    dataset = _class_.H5EgammaDataset(
+    dataset_class = _class_.ZPairDataset if z_pair else _class_.H5EgammaDataset
+    dataset = dataset_class(
         files=h5_files,
         exclude_features=exclude_features,
         exclude_fields=exclude_fields,
@@ -1278,8 +1286,13 @@ def save_data_subset(
     data_list = []
     target_list = []
     for batch in loader:
-        particle, eventwise, target, _ = batch
-        data_list.append(torch.cat((particle, eventwise), dim=1).numpy())
+        if z_pair:
+            lepton1, lepton2, eventwise, target, _ = batch
+            data_list.append(torch.cat((lepton1, lepton2, eventwise), dim=1).numpy())
+            target = target.reshape(target.shape[0], -1)
+        else:
+            particle, eventwise, target, _ = batch
+            data_list.append(torch.cat((particle, eventwise), dim=1).numpy())
         target_list.append(target.numpy())
         if len(data_list) * batch_size >= sample_size:
             break
@@ -1291,6 +1304,12 @@ def save_data_subset(
     data_array = np.concatenate(data_list, axis=0)[:sample_size]
     target_array = np.concatenate(target_list, axis=0)[:sample_size]
     np.save(data_path, data_array)
-    np.savetxt(target_path, target_array, delimiter=',', header=','.join(dataset.y_fields), comments='')
+    target_fields = dataset.y_fields
+    if z_pair:
+        target_fields = (
+            [f"lepton1_{field}" for field in target_fields]
+            + [f"lepton2_{field}" for field in target_fields]
+        )
+    np.savetxt(target_path, target_array, delimiter=',', header=','.join(target_fields), comments='')
     dataset.close()
     return 1

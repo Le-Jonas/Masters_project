@@ -27,7 +27,7 @@ fields_dict = {"type" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "pa
 optimizer_kwargs_dict = {"type" : {"lr" : 5e-5, "betas" : (0.65, 0.65), "eps" : 1e-07, "weight_decay" : 5e-4},
                          "isolation" : {"lr" : 2e-4, "betas" : (0.90, 0.75), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "pt" : {"lr" : 1e-4, "betas" : (0.85, 0.80), "eps" : 1e-07, "weight_decay" : 1e-7},
-                         "pt_logvar" : {"lr" : 5e-4, "betas" : (0.50, 0.95), "eps" : 1e-07, "weight_decay" : 1e-7},
+                         "pt_logvar" : {"lr" : 3e-3, "betas" : (0.50, 0.70), "eps" : 1e-07, "weight_decay" : 1e-7},
                          "eta" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "phi" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "origin" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
