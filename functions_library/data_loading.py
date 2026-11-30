@@ -24,16 +24,18 @@ def load_means_stds(
     """
     Load stored feature and eventwise normalization values.
 
-    The unfiltered values are loaded in the same order as returned by
-    ``compute_mean_std``. The CSV files do not contain field names, so any
-    filtering requires ``dataset`` with the same field layout used to create
-    the CSV files.
+    Arguments:
+    - library_path (str or Path): Directory containing the normalization CSVs.
+    - type (str): Filename suffix identifying the stored statistics.
 
-    ``include_fields`` selects feature fields by feature name, for example
-    ``{"egammas": "pt"}`` or ``{"egammas": ["pt", "eta"]}``. Only fields
-    in the listed features are returned. ``exclude_fields`` uses the same
-    feature-scoped format.
-    Eventwise means and standard deviations are returned as empty tensors.
+    The CSV files do not contain field names, so filtering requires
+    ``dataset`` with the same field layout used to create the CSV files.
+
+    ``exclude_features`` removes complete feature groups. ``include_fields``
+    and ``exclude_fields`` select fields by feature name, for example
+    ``{"egammas": ["pt", "eta"]}``. When ``include_fields`` is non-empty,
+    only the listed feature fields are returned and eventwise statistics are
+    empty. Otherwise eventwise values are filtered using the same exclusions.
     """
     if not isinstance(type, str) or not type:
         raise ValueError("type must be a non-empty string.")
@@ -138,9 +140,12 @@ def load_means_stds(
 
 class ShuffledContiguousBatchSampler(Sampler):
     """
-    A custom batch sampler that generates batches of contiguous indices and shuffles the starting indices of the batches.
-    This is useful for datasets where you want to maintain some order within each batch but still want to shuffle the batches themselves.
-    If the dataset has a 'mix_files' attribute set to True, it will create mixed batches from two sources based on the specified mixture ratio.
+    Generate batches from contiguous dataset indices and shuffle batch order.
+
+    For datasets with both main and mixed files, batches are assembled from
+    both sources according to the rounded mixture ratio. ``discard_remainder``
+    controls whether leftover mixed-source rows are dropped or emitted in
+    additional batches.
 
     Arguments:
     - dataset_size (int): The total number of samples in the dataset.
@@ -148,8 +153,9 @@ class ShuffledContiguousBatchSampler(Sampler):
     - dataset (Dataset): The dataset to sample from.
 
     Keywords:
-    - discard_remainder (bool): Whether to discard rows that cannot be included
-      in a complete ratio-balanced batch. Defaults to False.
+    - discard_remainder (bool): Whether to drop rows that do not fill a
+      complete ratio-balanced batch. With False, remaining rows are emitted
+      in batches of at most ``batch_size``. Defaults to False.
     """
     #Initializes the sampler with the dataset size and batch size. It will create batches of contiguous indices and shuffle them for each epoch.
     def __init__(
@@ -190,8 +196,10 @@ class ShuffledContiguousBatchSampler(Sampler):
     #This function generates batches of contiguous indices, shuffles the starting indices of the batches, and yields the indices for each batch.
     def __iter__(self):
         """
-        Generates batches of contiguous indices, shuffles the starting indices of the batches, and yields the indices for each batch.
-        If the dataset has a 'mix_files' attribute set to True, it will create mixed batches from two sources based on the specified mixture ratio.
+        Shuffle the order of contiguous batches and yield their indices.
+
+        For mixed datasets, yield ratio-balanced batches and optionally a
+        final set of remainder batches.
 
         Yields:
         - list: A list of indices for each batch.
@@ -260,7 +268,8 @@ class ShuffledContiguousBatchSampler(Sampler):
     def __len__(self) -> int:
         """
         Returns the number of batches in the dataset.
-        If the dataset has a 'mix_files' attribute set to True, it calculates the number of batches based on the mixture ratio and the number of samples from each source.
+        For mixed datasets, calculate the number of balanced batches and,
+        unless ``discard_remainder`` is True, additional batches for leftovers.
 
         Returns:
         - int: The number of batches in the dataset.
@@ -296,6 +305,8 @@ class ShuffledContiguousBatchSampler(Sampler):
 
 
 class BatchIterator(xgb.DataIter):
+    """Adapt a PyTorch loader of particle/event batches for XGBoost."""
+
     def __init__(self, loader, binary_target=False):
         super().__init__()
         self.loader = loader
@@ -305,11 +316,13 @@ class BatchIterator(xgb.DataIter):
         self.n_features = None
 
     def reset(self):
+        """Reset the loader iterator and per-iteration feature-width check."""
         self.iterator = iter(self.loader)
         self.batch_index = 0
         self.n_features = None
 
     def next(self, input_data):
+        """Pass the next loader batch to XGBoost, returning False at exhaustion."""
         try:
             batch = next(self.iterator)
         except StopIteration:
@@ -395,13 +408,13 @@ def h5_to_csv(
     mixture_seed : int = 0,
 ) -> int:
     """
-    Converts H5 files to CSV format, normalizing the features based on the mean and standard deviation calculated from a sample of the dataset.
+    Convert HDF5 samples to CSV with normalized features and target values.
 
     Arguments:
     - h5_file_path (str or Path): Path to the input H5 file or directory containing H5 files.
     - csv_file_path (str or Path): Path to the output CSV file.
     - y_source (str): The source of the target variable in the H5 files.
-    - y_field (str): The field name of the target variable in the H5 files
+    - y_field (str): Target field name in the HDF5 source.
 
     Keywords:
     - exclude_features (list of str): List of feature names to exclude from the output. Default is None, which means no features are excluded.
@@ -411,7 +424,8 @@ def h5_to_csv(
     - batch_size (int): The number of samples to process in each batch. Default is 256.
     - sample_size (int): The number of samples to use for calculating mean and standard deviation for normalization. Default is 100,000.
     - mix_h5_file_path (str or Path): Path to a second set of H5 files to mix with the primary dataset. Default is None, which means no mixing is performed.
-    - mixture_ratio (float): The ratio of samples to take from the second set of H5 files when mixing. Must be between 0 and 1. Default is None, which means no mixing is performed.
+    - mixture_ratio (float or None): Fraction of selected rows from the main
+      files when mixing; must be between 0 and 1. Default is None.
     - mixture_seed (int): Random seed for shuffling the mixed dataset. Default is 0.
 
     Returns:
@@ -486,11 +500,14 @@ def h5_to_npy(h5_file_path : str | Path,
     mixture_seed : int = 0
 ) -> int:
     """
-    Convert H5 files to a binary NumPy file.
+    Convert HDF5 samples to a memory-mapped NumPy array.
+
+    The output has one row per selected sample, with normalized feature
+    columns followed by the unnormalized target value.
 
     Arguments:
-    - h5_file_path (str or Path): Path to the directory containing the H5 files.
-    - npy_file_path (str or Path): Path to the output NumPy file.
+    - h5_file_path (str or Path): Path to an HDF5 file or a directory of files.
+    - npy_file_path (str or Path): Path to the output ``.npy`` file.
     - y_source (str): The source of the target variable.
     - y_field (str): The field of the target variable.
 
@@ -502,7 +519,8 @@ def h5_to_npy(h5_file_path : str | Path,
     - batch_size (int): The number of samples to process in each batch. Default is 256.
     - sample_size (int): The number of samples to use for calculating mean and standard deviation for normalization. Default is 100,000.
     - mix_h5_file_path (str or Path): Path to a second set of H5 files to mix with the primary dataset. Default is None.
-    - mixture_ratio (float): The ratio of samples to take from the second set of H5 files when mixing. Must be between 0 and 1. Default is None.
+    - mixture_ratio (float or None): Fraction of selected rows from the main
+      files when mixing; must be between 0 and 1. Default is None.
     - mixture_seed (int): Random seed for shuffling the mixed dataset. Default is 0.
 
     Returns:
@@ -571,6 +589,25 @@ def h5_to_npy(h5_file_path : str | Path,
     return 1
 
 def create_path_lists(paths : list[str], outputs : list[str] | None = None, seed : int = 0, mixing_list : list[tuple[int, int]] | None = None, mixing_lengths : list[tuple[int, int]] | None = None) -> tuple[list[Path], list[Path]]:
+    """
+    Resolve input paths and optionally create shuffled mixed path groups.
+
+    Arguments:
+    - paths (list of str): File or directory paths to resolve.
+
+    Keywords:
+    - outputs (list of str or None): Names used as keys for resolved paths.
+      Defaults to the input paths.
+    - seed (int): Seed for shuffling combined path groups. Default is 0.
+    - mixing_list (list of tuple or None): Pairs of path-list indices to
+      combine.
+    - mixing_lengths (list of tuple or None): Optional per-source limits for
+      each combined list.
+
+    Returns:
+    - dict: Names mapped to lists of resolved ``Path`` objects, including any
+      requested mixed groups.
+    """
     rng = np.random.default_rng(seed=seed)
 
     path_num = len(paths)
@@ -610,7 +647,13 @@ def electron_predictions_to_pair_predictions(
     electron_dataset: _class_.H5EgammaDataset,
     pair_dataset: _class_.ZPairDataset,
 ) -> np.ndarray:
-    """Map [e_num] or [e_num, 2] electron predictions to [z_pair_num, 2] or [z_pair_num, 4] pair predictions."""
+    """
+    Map electron predictions onto the two rows in each pair-dataset sample.
+
+    One-dimensional inputs produce columns for the first and second particle.
+    Two-column inputs produce first-particle columns followed by second-particle
+    columns.
+    """
 
     predictions = np.asarray(electron_predictions)
 
@@ -701,19 +744,40 @@ def models_to_csv_files(models_path : Path | str,
                         prediction_list : list[str] | list[None] = [None]
                         ) -> None:
     """
-    Convert model predictions to CSV files.
+    Run saved models on MC and data datasets and save predictions as CSVs.
 
     Arguments:
     - models_path (Path or str): Path to the directory containing the model files.
-    - csv_path (Path or str): Path to the output CSV file.
+    - csv_path (Path or str): Directory for the generated prediction CSVs.
     - h5_egam_files (list of Path or str): List of paths to the H5 Egamma files.
     - h5_data_files (list of Path or str): List of paths to the H5 data files.
 
     Keywords:
-    - model_type (str): The type of the model. Default is "egammas".
-    - batch_size (int): The number of samples to process in each batch. Default is 256.
-    - mixture_ratio (float): The ratio of the mixture. Default is 0.66.
-    - mix_seed (int): The seed for the random number generator. Default is 42.  
+    - model_kwargs_dict (dict): Model constructor keyword arguments keyed by
+      prediction name.
+    - batch_size (int): Samples per inference batch. Default is 4096.
+    - means, stds (tuple or None): Input normalization values; loaded from
+      ``means_path`` when absent.
+    - valid_fields (dict or None): Feature fields used for filtering and
+      exclusion.
+    - mixture_ratio (float or None): Main-file fraction for mixed sampling.
+      Default is 0.66.
+    - mix_seed (int): Mixture sampling seed. Default is 42.
+    - model_type (str): Select ``"egamma"`` or ``"pair"`` models/datasets.
+      Default is ``"egamma"``.
+    - model_configs (dict): Prediction names mapped to target normalization
+      and GeV-conversion flags.
+    - max_rows (int or None): Maximum number of predictions written per file.
+    - num_workers (int): DataLoader worker count. Default is 4.
+    - pin_memory (bool): Whether DataLoader pins memory. Default is False.
+    - domain_input (bool): Append the domain label to eventwise inputs.
+    - npy_training (bool or str): Use saved NumPy datasets when truthy.
+    - means_path (Path or str): Directory containing normalization files.
+    - prediction_list (list): Prediction names to process. Default is
+      ``[None]``.
+
+    Returns:
+    - None: Writes prediction CSV files under ``csv_path``.
     """
     models_path = Path(models_path)
     csv_path = Path(csv_path)
@@ -1066,14 +1130,26 @@ def datasets_to_csv_files(
     pin_memory: bool = False,
 ) -> None:
     """
-    Convert datasets to CSV files.
+    Export MC and data kinematic, identification, isolation, origin, and
+    invariant-mass values to CSV files.
 
     Arguments:
-    - datasets (list of Dataset): List of datasets to convert.
-    - csv_path (Path or str): Path to the output CSV file.
+    - h5_mc_files (list of Path or str): HDF5 Monte Carlo files.
+    - h5_data_files (list of Path or str): HDF5 data files.
+    - csv_path (Path or str): Directory for the generated CSV files.
 
     Keywords:
-    - batch_size (int): The number of samples to process in each batch. Default is 4096.
+    - valid_fields (dict or None): Fields required to be finite and excluded
+      from feature inputs. Default is None.
+    - batch_size (int): Base batch size; target-only loaders use four times
+      this size. Default is 4096.
+    - max_rows (int or None): Maximum rows written to each output file.
+    - num_workers (int): DataLoader worker count. Default is 4.
+    - pin_memory (bool): Whether DataLoader pins memory. Default is False.
+
+    Returns:
+    - None: Writes the derived truth, atlas, and pair quantities to
+      ``csv_path``.
     """
     csv_path = Path(csv_path)
     mc_dataset = _class_.H5EgammaDataset(
@@ -1234,23 +1310,36 @@ def save_data_subset(
     z_pair: bool = False,
 ) -> int:
     """
-    Save a subset of data from HDF5 files to a NumPy .npy file.
+    Save up to ``sample_size`` selected HDF5 samples as feature and target
+    subset files.
 
     Arguments:
     - h5_files (list of Path or str): List of paths to the HDF5 files.
-    - npy_file_path (Path or str): Path to the output .npy file.
+    - npy_file_path (Path or str): Output directory for the ``.npy`` feature
+      array and target CSV.
+    - data_name (str): Prefix identifying the subset (for example ``"sig"``).
 
     Keywords:
-    - batch_size (int): The number of samples to process in each batch. Default is 4096.
-    - sample_size (int): The number of samples to use for calculating mean and std. Default is 100,000.
-    - y_source (str): The source of the target variable. Default is "egammas".
-    - y_field (str or None): The specific field for the target variable. Default is None.
-    - exclude_features (list of str or None): List of features to exclude. Default is None.
-    - exclude_fields (dict of str to bool or None): Dictionary of fields to exclude. Default is None.
-    - include_features (list of str or None): List of features to include. Default is None.
-    - include_fields (dict of str to bool or None): Dictionary of fields to include. Default is None.
+    - batch_size (int): Samples per batch. Default is 1024.
+    - sample_size (int): Maximum number of samples to save. Default is 20,000.
+    - y_source (str): Preferred target source. Default is ``"truth"``.
+    - y_field (str, list of str, or None): Target field(s), or None for no
+      target columns. Default is None.
+    - fallback_source (str or None): Optional fallback target source.
+      Default is ``"egammas"``.
+    - fallback_field (str, list of str, or None): Position-matched fallback
+      target field(s).
+    - exclude_features (list of str or None): Feature groups to omit.
+    - exclude_fields (dict or None): Feature names mapped to field names to
+      omit.
+    - include_features (list of str or None): Feature groups to keep.
+    - include_fields (dict or None): Feature names mapped to field names to
+      keep.
+    - valid_fields (dict or None): Fields required to be finite for a row to
+      be selected.
+    - verbosity (int): Controls progress output. Default is 1.
     - z_pair (bool): Save lepton pairs from a ZPairDataset instead of individual
-      egammas. Pair outputs use the ``z_pairs`` filename suffix.
+      particles. Pair outputs use the ``z_pairs`` filename suffix.
 
     Returns:
     - int: Returns 1 upon successful completion.

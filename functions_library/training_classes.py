@@ -97,7 +97,18 @@ class AngularMSELoss(torch.nn.Module):
         Computes mean squared error for periodic angular values.
 
         Angles are expected in radians. Differences are wrapped to the
-        interval [-pi, pi], making -pi and +pi equivalent.
+        interval ``[-pi, pi]``, making ``-pi`` and ``pi`` equivalent.
+
+        Arguments:
+            outputs: Predicted angles.
+            targets: Target angles.
+
+        Returns:
+            The squared wrapped angular residual, reduced according to
+            ``reduction``.
+
+        ``reduction`` controls whether the result is returned elementwise or
+        reduced by mean or sum.
         """
         residual = torch.atan2(
             torch.sin(outputs - targets),
@@ -128,14 +139,14 @@ class GaussianNLLLoss(_GaussianNLLBase):
         Computes the Gaussian negative log-likelihood loss.
 
         Arguments:
-            outputs: A tensor whose final dimension contains alternating
-                mean and variance-parameter values. For pair targets, the
-                expected layout is ``[mean_1, logvar_1, mean_2, logvar_2]``.
-                The variance parameter is smoothly bounded internally.
+            outputs: A tensor whose final dimension contains alternating mean and
+                raw log-variance values. Scalar targets use ``[mean, logvar]``;
+                multiple targets use one such pair per target.
             targets: A tensor with one target value for each predicted mean.
 
         Returns:
-            A scalar or per-sample tensor, depending on ``reduction``.
+            A scalar for ``mean`` or ``sum`` reduction, otherwise the
+            elementwise loss tensor.
         """
         mean, raw_log_variance, targets = self._split_outputs(
             outputs, targets, "GaussianNLLLoss"
@@ -166,12 +177,21 @@ class GaussianVarianceNLLLoss(_GaussianNLLBase):
         value_outputs: torch.Tensor,
     ) -> torch.Tensor:
         """
-        Computes Gaussian negative log-likelihood for a fixed value prediction.
+        Compute Gaussian negative log-likelihood for fixed value predictions.
 
         ``outputs`` contains only the variance model's raw log-variance
         predictions. ``value_outputs`` contains predictions from the already
         trained value model and is detached before calculating the residual,
-        so this loss can only update the variance model.
+        so gradients from this loss update only the variance model.
+
+        Arguments:
+            outputs: Raw log-variance predictions.
+            targets: Target values, reshaped to match ``outputs``.
+            value_outputs: Fixed value predictions, reshaped to match
+                ``outputs``.
+
+        Returns:
+            The loss reduced according to ``reduction``.
         """
         if outputs.ndim == 0:
             raise ValueError(
@@ -228,12 +248,24 @@ class RobustGaussianVarianceNLLLoss(_GaussianNLLBase):
         value_outputs: torch.Tensor,
     ) -> torch.Tensor:
         """
-        Compute a heavy-tailed Student-t NLL for a fixed value prediction.
+        Compute a Student-t-style loss for fixed value predictions.
 
-        Unlike Gaussian NLL, this loss grows logarithmically for large
+        Unlike Gaussian NLL, the residual term grows logarithmically for large
         standardized residuals instead of squaring them. This makes it better
-        suited to targets with long tails and extreme outliers. ``outputs``
-        contains the variance model's raw log-variance predictions.
+        suited to targets with long tails and extreme outliers. The
+        parameter-independent normalization terms are omitted. ``outputs``
+        contains the variance model's raw log-variance predictions. The
+        variance is bounded before use, and ``degrees_of_freedom`` must exceed
+        two.
+
+        Arguments:
+            outputs: Raw log-variance predictions.
+            targets: Target values, reshaped to match ``outputs``.
+            value_outputs: Fixed value predictions, reshaped to match
+                ``outputs``.
+
+        Returns:
+            The loss reduced according to ``reduction``.
         """
         if outputs.ndim == 0:
             raise ValueError(
@@ -292,12 +324,22 @@ class AngularGaussianVarianceNLLLoss(_GaussianNLLBase):
         value_outputs: torch.Tensor,
     ) -> torch.Tensor:
         """
-        Computes angular Gaussian NLL for a fixed value prediction.
+        Compute angular Gaussian NLL for fixed value predictions.
 
         ``outputs`` contains only the variance model's raw log-variance
         predictions. ``value_outputs`` contains predictions from the already
         trained value model and is detached before calculating the wrapped
-        angular residual, so this loss can only update the variance model.
+        angular residual, so gradients from this loss update only the variance
+        model. Angles are measured in radians.
+
+        Arguments:
+            outputs: Raw log-variance predictions.
+            targets: Target angles, reshaped to match ``outputs``.
+            value_outputs: Fixed predicted angles, reshaped to match
+                ``outputs``.
+
+        Returns:
+            The loss reduced according to ``reduction``.
         """
         if outputs.ndim == 0:
             raise ValueError(
@@ -349,7 +391,20 @@ class AngularGaussianNLLLoss(_GaussianNLLBase):
         outputs: torch.Tensor,
         targets: torch.Tensor,
     ) -> torch.Tensor:
-        """Compute Gaussian NLL using wrapped angular residuals."""
+        """
+        Compute Gaussian NLL using wrapped angular residuals.
+
+        ``outputs`` contains alternating mean and raw log-variance values,
+        following the layout accepted by ``GaussianNLLLoss``. Angles are
+        measured in radians.
+
+        Arguments:
+            outputs: Predicted means and raw log variances.
+            targets: Target angles.
+
+        Returns:
+            The loss reduced according to ``reduction``.
+        """
         mean, raw_log_variance, targets = self._split_outputs(
             outputs, targets, "AngularGaussianNLLLoss"
         )
@@ -386,7 +441,8 @@ class LogCoshLoss(torch.nn.Module):
             targets: A tensor of true target values.
 
         Returns:
-            A scalar or per-sample tensor, depending on ``reduction``.
+            A scalar for ``mean`` or ``sum`` reduction, otherwise the
+            elementwise loss tensor.
         """
         try:
             targets = targets.reshape_as(outputs)

@@ -7,25 +7,24 @@ from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit
 
 def _get_truth_totals(predictions : ArrayLike, truth : ArrayLike, origin_atlas : ArrayLike, z_masses_truth : ArrayLike | None = None, n_total : int = 200, bins : int | list[float] = np.arange(54.95, 135.05, 0.1),) -> tuple[np.ndarray[int], np.ndarray[int], int, int]:
     """
-    Given a model, a full data loader, and a target data loader, compute the total number of true positives and true negatives for different prediction thresholds and the cut true positives and true negatives. This function is useful for evaluating the performance of a binary classification model.
+    Count truth-positive and truth-negative samples across prediction cuts.
 
     Arguments:
-    - model: A PyTorch model used for making predictions.
-    - full_loader: A DataLoader that provides the full dataset for making predictions.
-    - target_loader: A DataLoader that provides the target labels for computing true positives and true negatives.
-    - device: The device (CPU or GPU) on which the model and data are located.
-    - dataloader_kwargs: A dictionary of keyword arguments to pass to the DataLoader constructor.
-    - valid_fields: A dictionary of needed non_nan fields for the dataset.
+    - predictions: Prediction scores for each sample.
+    - truth: Boolean or binary truth labels.
+    - origin_atlas: Boolean or binary cut-based labels.
+    - z_masses_truth: Optional truth masses, used to retain samples inside
+      ``bins``.
 
     Keywords:
-    - n_total: The number of thresholds to evaluate. Default is 200.
-    - sample_size: The number of samples to use for computing the mean and standard deviation. Default is 100,000.
+    - n_total: Number of equally spaced thresholds over ``[-10, 10]``.
+      Default is 200.
+    - bins: Optional mass range used when ``z_masses_truth`` is provided.
 
     Returns:
-    - N_tp: An array containing the number of true positives for each threshold.
-    - N_fp: An array containing the number of false positives for each threshold.
-    - N_tp_cut: The number of true positives for the cut threshold.
-    - N_fp_cut: The number of false positives for the cut threshold.
+    - tuple: ``(true_positives, false_positives, cut_true_positives,
+      cut_false_positives)``. The first two values are arrays with one count
+      per threshold.
     """
     if bins is not None and z_masses_truth is not None:
         mass_in_range = (z_masses_truth / 1000 > bins[0]) & (z_masses_truth / 1000 < bins[-1])
@@ -58,28 +57,27 @@ def _get_totals_from_distribution(
     mc_signal_limit : int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Finds the total number of true positives and true negatives for different prediction thresholds by fitting the data to the Monte Carlo signal and background histograms.
+    Estimate signal and background counts after each prediction threshold by
+    fitting the selected mass distribution.
 
     Arguments:
-    - files_path: A list of paths to the H5 files containing the data.
-    - model: A PyTorch model used for making predictions.
-    - device: The device (CPU or GPU) on which the model and data are located
-    - mc_signal_hist: The Monte Carlo signal histogram.
-    - mc_background_hist: The Monte Carlo background histogram.
-    - data_masses: The Z boson masses from the data.
-    - dataloader_kwargs: A dictionary of keyword arguments to pass to the DataLoader constructor
-    - valid_fields: A dictionary of needed non_nan fields for the dataset.
-    - use_fit_template: A boolean indicating whether to use template fit. Default is False.
-    - predictions_path: A path to a file containing pre-computed predictions. If provided, these predictions will be used instead of computing them from the model.
+    - predictions: Prediction scores for the samples.
+    - data_masses: Mass values corresponding to the predictions.
+    - mc_signal_hist: Optional signal template histogram.
+    - mc_background_hist: Optional background template histogram.
 
     Keywords:
-    - bins: The number of bins or the bin edges for the histograms. Default is 1000.
-    - n_total: The number of thresholds to evaluate. Default is 200.
-    - sample_size: The number of samples to use for computing the mean and standard deviation. Default is 100,000.
+    - bins: Histogram edges or bin count for mass fitting.
+    - n_total: Number of prediction thresholds to evaluate. Default is 200.
+    - plotting_path: Directory for fit plots and fit-parameter summary.
+    - save_namespace: Optional name prefix for per-threshold plots.
+    - data_truth: Optional truth labels used to separate signal/background
+      prediction distributions in fit plots.
+    - mc_signal_limit: Optional maximum number of truth-signal samples to use.
 
     Returns:
-    - N_tp: An array containing the number of true positives for each threshold.
-    - N_fp: An array containing the number of false positives for each threshold.
+    - tuple: Arrays of fitted signal and background counts. Thresholds with
+      fewer than 1,000 selected samples or failed fits are omitted.
     """
     N_tp = np.zeros(n_total)
     N_fp = np.zeros(n_total)
@@ -208,26 +206,26 @@ def _get_cut_totals_from_distribution(
     mc_signal_limit : int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Finds the total number of true positives and true negatives for different prediction thresholds by fitting the data to the Monte Carlo signal and background histograms.
+    Estimate cut-selected signal and background counts for MC and data.
 
     Arguments:
-    - mc_files_path: A list of paths to the H5 files containing the Monte Carlo data.
-    - data_files_path: A list of paths to the H5 files containing the data.
-    - mc_masses: The Z boson masses from the Monte Carlo data.
-    - data_masses: The Z boson masses from the data.
-    - dataloader_kwargs: A dictionary of keyword arguments to pass to the DataLoader constructor
-    - valid_fields: A dictionary of needed non_nan fields for the dataset.
+    - mc_truth_masses: Truth mass values for MC samples.
+    - mc_origin: Boolean or binary MC cut selection.
+    - data_origin: Boolean or binary data cut selection.
+    - data_masses: Mass values for data samples.
+    - mc_signal_hist: Optional MC signal template histogram.
+    - mc_background_hist: Optional MC background template histogram.
 
     Keywords:
-    - bins: The number of bins or the bin edges for the histograms. Default is 1000.
-    - mc_signal_hist: The Monte Carlo signal histogram.
-    - mc_background_hist: The Monte Carlo background histogram.
-    - use_fit_template: A boolean indicating whether to use a fit template. Default is False.
-    - predictions_path: A path to a file containing pre-computed predictions. If provided, these predictions will be used instead of computing them from the model.
+    - bins: Histogram edges or bin count for mass fitting.
+    - plotting_path: Optional directory for MC and data fit plots.
+    - mc_origin_truth: Optional MC truth-origin labels used with
+      ``mc_signal_limit`` to cap the signal sample.
+    - mc_signal_limit: Optional maximum number of signal MC samples to use.
 
     Returns:
-    - N_tp: An array containing the number of true positives for each threshold.
-    - N_fp: An array containing the number of false positives for each threshold.
+    - tuple: ``(mc_signal_count, mc_background_count, data_signal_count,
+      data_background_count)`` from the respective mass fits.
     """
     if mc_signal_hist is None or mc_background_hist is None:
         use_fit_template = False
@@ -327,35 +325,32 @@ def create_pseudo_roc_curve(
     mc_signal_limit : int | None = None,
 ) -> tuple[np.ndarray[int], np.ndarray[int], np.ndarray[int], np.ndarray[int], np.ndarray[int], np.ndarray[int], int, int]:
     """
-    Creates a pseudo ROC curve by computing the number of true positives and true negatives for different prediction thresholds, as well as the cut true positives and true negatives. This function is useful for evaluating the performance of a binary classification model.
+    Build and plot a pseudo-ROC comparison from saved prediction and mass data.
 
     Arguments:
-    - mc_z_masses_path: A tuple containing the paths to the CSV files with the predicted Z masses for the Monte Carlo (MC) data.
-    - mc_files: A list of paths to the Monte Carlo (MC) H5 files
-    - data_files: A list of paths to the real data H5 files
-    - models: A dictionary containing the PyTorch models used for making predictions. The key "origin" should correspond to the classification model.
-    - device: The device (CPU or GPU) on which the models and data are located
+    - origin_predictions_path: ``(mc_path, data_path)`` for origin prediction
+      CSV files.
+    - mass_atlas_path: ``(mc_path, data_path)`` for atlas mass CSV files. The
+      MC path is currently unused.
+    - origin_atlas_path: ``(mc_path, data_path)`` for cut-based origin labels.
+    - mc_origin_truth_path: CSV path for MC truth-origin labels.
+    - mc_mass_truth_path: CSV path for MC truth masses.
+    - plotting_path: Directory in which the pseudo-ROC plot and fit outputs
+      are saved.
 
     Keywords:
-    - batch_size: The number of samples to process in each batch. Default is 4096.
-    - num_workers: Number of DataLoader worker processes used for reads. Default is 4
-    - prefetch_factor: Number of batches to prefetch for each DataLoader worker. Default is 2.
-    - persistent_workers: Whether to keep DataLoader workers alive after the dataset has been consumed.
-    - pin_memory: Whether to pin memory for DataLoader workers. Default is True.
-    - bins: The number of bins or the bin edges to use for histogramming the predicted Z masses. Default is 1000.
-    - n_total: The number of thresholds to evaluate. Default is 200.
-    - sample_size: The number of samples to use for computing the mean and standard deviation. Default is 100,000.
-    - use_mass_predictions: Whether to use the predicted Z masses for the analysis instead of "egammas" Z masses. Default is True.
+    - bins: Histogram bin count or edges used by the mass fits. Default is 100.
+    - n_total: Number of prediction thresholds. Default is 200.
+    - save_namespace: Optional ``(mc_name, data_name)`` pair for fit plot
+      filenames. Defaults to ``[None, None]``.
+    - template_z_masses_path: Optional ``(signal_path, background_path)``
+      pair of template mass files.
+    - mc_signal_limit: Optional limit on signal MC samples used in fits.
 
     Returns:
-    - N_tp_mc: An array containing the true number of true positives for each threshold.
-    - N_fp_mc: An array containing the true number of false positives for each threshold.
-    - N_tp_fit_mc: An array containing the fitted number of true positives for each threshold.
-    - N_fp_fit_mc: An array containing the fitted number of false positives for each threshold.
-    - N_tp_fit_data: An array containing the fitted number of true positives for each threshold.
-    - N_fp_fit_data: An array containing the fitted number of false positives for each threshold.
-    - N_tp_cut: The number of true positives for the cut-based approach.
-    - N_fp_cut: The number of false positives for the cut-based approach.
+    - tuple: Six ``(signal_count, background_count)`` pairs: MC truth
+      threshold counts, MC cut counts, MC fitted threshold counts, MC fitted
+      cut counts, data fitted threshold counts, and data fitted cut counts.
     """
     print(f"Creating pseudo ROC curve with {n_total} thresholds.")
     print(f"Loading the relevant data...")
@@ -459,20 +454,25 @@ def get_std_plot(
     std_bins : int = 4
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Computes the standard deviation of the predictions for different prediction thresholds and plots the results.
+    Fit mass-resolution widths across quantiles of prediction uncertainty.
 
     Arguments:
-    - predictions: An array of model predictions.
-    - prediction_stds: An array of prediction standard deviations.
-    - truth_origin: An array of ground truth labels indicating the origin of each sample.
+    - predictions: Predicted mass values.
+    - std_predictions: Per-sample prediction uncertainties used to form
+      quantile bins.
+    - truth_origin: Boolean or binary labels selecting signal samples.
 
     Keywords:
-    - bins: The number of bins or the bin edges for histogramming the predictions. Default is 1000.
-    - plotting_path: A path to save the plot. If None, the plot will not be saved.
+    - bins: Histogram edges or bin count for mass fitting.
+    - plotting_path: Optional directory for per-quantile fits and the summary
+      plot.
+    - std_bins: Number of uncertainty intervals between the 5th and 95th
+      percentiles. Default is 4.
 
     Returns:
-    - stds: An array containing the standard deviation of the predictions for each threshold.
-    - thresholds: An array containing the prediction thresholds.
+    - tuple: ``(observed_stds, binned_stds)``. Each row of ``observed_stds``
+      contains a fitted Breit-Wigner width and its error; each row of
+      ``binned_stds`` contains the uncertainty-quantile midpoint and half-span.
     """
     predictions = predictions[truth_origin]
     std_predictions = std_predictions[truth_origin]

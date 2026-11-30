@@ -4,10 +4,9 @@ from torch.autograd import Function
 
 class NeuralNetwork(nn.Module):
     """
-    A flat feedforward neural network with configurable hidden-layer sizes.
+    A feedforward neural network with configurable hidden-layer sizes.
 
-    SiLU activations are used after each hidden layer. The output layer has
-    no activation function.
+    Each hidden layer uses a SiLU activation. The output layer is linear.
 
     Arguments:
     - input_size (int): The number of input features.
@@ -39,16 +38,20 @@ class NeuralNetwork(nn.Module):
 
 class ParticleOriginNetwork(nn.Module):
     """
-    A neural network designed to process particle and event features separately, then combine them for classification.
-    Activation functions used are SiLU for hidden layers and no activation for the output layer.
-    Layer normalization and dropout are applied after each hidden layer.
+    Process particle and event features in separate branches, then combine them.
 
     Arguments:
     - particle_size (int): The number of features for each particle.
     - event_size (int): The number of features for each event.
-    - particle_hidden_sizes (list of int): A list containing the sizes of each hidden layer for the particle branch.
-    - event_hidden_sizes (list of int): A list containing the sizes of each hidden layer for the event branch.
+    - particle_hidden_sizes (list of int): Hidden-layer sizes for the particle branch.
+    - event_hidden_sizes (list of int): Hidden-layer sizes for the event branch.
+    - consolidation_hidden_sizes (list of int): Hidden-layer sizes after the
+      particle and event embeddings are concatenated.
     - output_size (int): The number of output features.
+
+    Branch layers use layer normalization, SiLU activations, and dropout. The
+    classifier's final layer is linear. ``forward`` squeezes a final singleton
+    output dimension.
     """
     def __init__(
         self,
@@ -117,7 +120,7 @@ class ParticleOriginNetwork(nn.Module):
         event_features: torch.Tensor,
     ) -> torch.Tensor:
         """
-        An encoding function that processes the features of two particles and event features through their respective branches and concatenates the resulting embeddings.
+        Encode particle and event features and concatenate their embeddings.
 
         Arguments:
         - particle_features (torch.Tensor): The features for the particle.
@@ -136,7 +139,7 @@ class ParticleOriginNetwork(nn.Module):
 
     def forward(self, particle_features : torch.Tensor, event_features : torch.Tensor) -> torch.Tensor:
         """
-        Forward pass through the network. Combines the outputs of the particle and event branches and passes them through a combination classifier network.
+        Combine the particle and event branch outputs and run the classifier.
 
         Arguments:
         - particle_features (torch.Tensor): The features for the particle.
@@ -153,17 +156,21 @@ class ParticleOriginNetwork(nn.Module):
 
 class ParticlePairNetwork(nn.Module):
     """
-    A neural network designed to process features from particle pairs and their corresponding event features separately, then combine them for classification.
-    Activation functions used are SiLU for hidden layers and no activation for the output layer.
-    Layer normalization and dropout are applied after each hidden layer.
+    Process two particle feature vectors and event features in separate
+    branches, then combine them for prediction.
 
     Arguments:
     - particle_size (int): The number of features for each particle.
     - event_size (int): The number of features for each event.
-    - particle_hidden_sizes (list of int): A list containing the sizes of each hidden layer for the particle branches.
-    - event_hidden_sizes (list of int): A list containing the sizes of each hidden layer for the event branch.
-    - consolidation_hidden_sizes (list of int): A list containing the sizes of each hidden layer for the combined classifier network.
+    - particle_hidden_sizes (list of int): Hidden-layer sizes for each particle branch.
+    - event_hidden_sizes (list of int): Hidden-layer sizes for the event branch.
+    - consolidation_hidden_sizes (list of int): Hidden-layer sizes for the
+      combined classifier.
     - output_size (int): The number of output features.
+
+    Hidden layers use layer normalization, SiLU activations, and dropout. The
+    classifier's final layer is linear. ``forward`` squeezes a final singleton
+    output dimension.
     """
     def __init__(
         self,
@@ -227,7 +234,8 @@ class ParticlePairNetwork(nn.Module):
         event_features: torch.Tensor,
     ) -> torch.Tensor:
         """
-        An encoding function that processes the features of two particles and event features through their respective branches and concatenates the resulting embeddings.
+        Encode both particle feature vectors and event features, then
+        concatenate their embeddings.
 
         Arguments:
         - particle1_features (torch.Tensor): The features for the first particle.
@@ -248,7 +256,7 @@ class ParticlePairNetwork(nn.Module):
 
     def forward(self, particle1_features : torch.Tensor, particle2_features : torch.Tensor, event_features : torch.Tensor) -> torch.Tensor:
         """
-        Forward pass through the network. Combines the outputs of the particle and event branches and passes them through a combination classifier network.
+        Combine the particle and event branch outputs and run the classifier.
 
         Arguments:
         - particle1_features (torch.Tensor): The features for the first particle.

@@ -62,14 +62,17 @@ def _h5_files_from_path(path : str | Path) -> list[Path]:
 
 def compute_z_mass(pt1 : float | np.ndarray[np.float64], eta1 : float | np.ndarray[np.float64], phi1 : float | np.ndarray[np.float64], pt2 : float | np.ndarray[np.float64], eta2 : float | np.ndarray[np.float64], phi2 : float | np.ndarray[np.float64], e1 : float | np.ndarray[np.float64] | None = None, e2 : float | np.ndarray[np.float64] | None = None) -> float | np.ndarray[np.float64]:
     """
-    Given the transverse momentum (pt), pseudorapidity (eta), azimuthal angle (phi), and energy (e) of two particles, compute the invariant mass of the Z boson formed by these two particles.
+    Compute the invariant mass of a particle pair from its kinematics.
 
     Arguments:
-    - pt1, eta1, phi1, e1: Values or arrays of values of transverse momentum, pseudorapidity, azimuthal angle, and energy for the first particle.
-    - pt2, eta2, phi2, e2: Values or arrays of values of transverse momentum, pseudorapidity, azimuthal angle, and energy for the second particle.
+    - pt1, eta1, phi1: Transverse momentum, pseudorapidity, and azimuthal
+      angle for the first particle; each may be a scalar or array.
+    - pt2, eta2, phi2: Corresponding values for the second particle.
+    - e1, e2: Optional particle energies. If either is None, both energies are
+      estimated as ``pt * cosh(eta)``.
 
     Returns:
-    - z_mass: Value or array of invariant mass(es) of the Z boson(s) formed by the particle pair(s).
+    - float or numpy.ndarray: Invariant mass value(s) for the particle pair(s).
     """
     if e1 is None or e2 is None:
         e1 = pt1 * np.cosh(eta1)
@@ -86,17 +89,18 @@ def compute_z_mass(pt1 : float | np.ndarray[np.float64], eta1 : float | np.ndarr
 
 def compute_z_mass_with_error(p1_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p1_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """
-    Given the transverse momentum (pt), pseudorapidity (eta), azimuthal angle (phi), and energy (e) of two particles along with their respective errors, compute the invariant mass of the Z boson formed by these two particles and propagate the errors to estimate the uncertainty in the Z boson mass.
+    Compute pair invariant masses and propagate their input uncertainties.
 
     Arguments:
-    - p1_data: A tuple containing arrays of transverse momentum, pseudorapidity, azimuthal angle, and energy for the first particle.
-    - p1_error: An array of errors corresponding to the first particle's data.
-    - p2_data: A tuple containing arrays of transverse momentum, pseudorapidity, azimuthal angle, and energy for the second particle.
-    - p2_error: An array of errors corresponding to the second particle's data.
+    - p1_data, p2_data: Tuples containing ``(pt, eta, phi)`` or
+      ``(pt, eta, phi, energy)`` arrays for each particle.
+    - p1_error, p2_error: Tuples of corresponding standard errors. For
+      three-field inputs, energy and its uncertainty are derived from ``pt``
+      and ``eta``.
 
     Returns:
-    - z_mass: An array of invariant masses of the Z boson formed by the particle pairs.
-    - z_mass_error: An array of propagated errors corresponding to the Z boson masses.
+    - tuple: ``(z_mass, z_mass_error)`` arrays containing the invariant masses
+      and propagated uncertainties.
     """
     try:
         pt1, eta1, phi1, e1 = p1_data
@@ -198,20 +202,24 @@ def _selected_rows_for_files(h5_files : list[Path], mix_files : str | Path | lis
 
 def _find_predicted_Z_masses(files : list[str], models : dict[str, torch.nn.Module], device : torch.device, dataloader_kwargs : dict, valid_fields : dict, sample_size : int = 100_000) -> np.ndarray:
     """
-    Given a model and a data loader, compute the predicted Z boson masses for the input data.
+    Predict particle kinematics with separate models and calculate pair masses.
 
     Arguments:
-    - model: A PyTorch model used for making predictions.
-    - data_loader: A DataLoader that provides the input data for making predictions.
-    - device: The device (CPU or GPU) on which the model and data are located.
-    - dataloader_kwargs: A dictionary of keyword arguments to pass to the DataLoader constructor.
-    - valid_fields: A dictionary of needed non_nan fields for the dataset.
+    - files (list of str): HDF5 files containing the particle data.
+    - models (dict): Models keyed by the kinematic variable names ``pt``,
+      ``eta``, ``phi``, and ``e``.
+    - device (torch.device): Device used for model inference.
+    - dataloader_kwargs (dict): Keyword arguments used to construct prediction
+      data loaders.
+    - valid_fields (dict): Feature fields that must be finite in the pair
+      dataset.
 
     Keywords:
-    - sample_size: The number of samples to use for computing the mean and standard deviation. Default is 100,000.
+    - sample_size (int): Sample size used to estimate input normalization
+      values. Default is 100,000.
 
     Returns:
-    - predicted_masses: An array containing the predicted Z boson masses for the input data.
+    - numpy.ndarray: Predicted invariant masses for the selected pairs.
     """
 
     variables = [["pt", 6825], ["eta", 6826], ["phi", 6827], ["e", 6828]]
@@ -271,19 +279,28 @@ def _load_z_masses_from_files(z_masses_path : list[Path], dataloader_kwargs : di
 
 def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size : int = 2048, num_workers : int = 4, pin_memory : bool = False, persistent_workers : bool = True, verbosity : int = 1) -> tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
     """
-    Given a dataset with two feature outputs and a target output and , compute the mean and standard deviation of its features for normalization. The computation is done using a random sample of the dataset to improve efficiency.
+    Estimate particle and eventwise feature means and standard deviations.
+
+    Complete contiguous batches are sampled without replacement; non-finite
+    values are excluded independently for each feature column. Invalid or
+    zero standard deviations are replaced with 1.
 
     Arguments:
-    - dataset: A dataset object that implements the __getitems__ method to return a tuple of (features, event_features, target) for a given index.
+    - dataset (Dataset): A dataset with batched ``__getitems__`` support that
+      returns particle and eventwise feature tensors.
 
     Keywords:
     - sample_size (int): The number of samples to use for computing the mean and standard deviation. Default is 100,000.
     - batch_size (int): The number of samples to process in each batch. Default is 2048.
     - num_workers (int): Number of DataLoader worker processes used for reads. Default is 4.
+    - pin_memory (bool): Whether to pin DataLoader memory. Default is False.
+    - persistent_workers (bool): Whether to keep DataLoader workers alive.
+      Used when ``num_workers`` is nonzero. Default is True.
+    - verbosity (int): Controls progress output. Default is 1.
 
     Returns:
-    - means: A tuple containing the mean of the features and the mean of the event features.
-    - stds: A tuple containing the standard deviation of the features and the standard deviation of the event features.
+    - tuple: ``((particle_mean, eventwise_mean), (particle_std,
+      eventwise_std))`` as float32 tensors.
     """
     num_batches = sample_size // batch_size
     num_avaliable_batches = len(dataset) // batch_size
@@ -389,19 +406,30 @@ def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size 
 
 def compute_target_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size : int = 2048, num_workers : int = 4, pin_memory : bool = False, persistent_workers : bool = True, z_target : bool = False, verbosity : int = 1) -> tuple[torch.Tensor, torch.Tensor]:
     """
-    Given a dataset with two feature outputs and a target output, compute the mean and standard deviation of its target for normalization. The computation is done using a random sample of the dataset to improve efficiency.
+    Estimate target means and standard deviations from sampled batches.
+
+    Non-finite target values are excluded independently by column, and
+    non-finite or zero standard deviations are replaced with 1. With
+    ``z_target=True``, pair kinematics are converted to invariant masses before
+    calculating the statistics.
 
     Arguments:
-    - dataset: A dataset object that implements the __getitems__ method to return a tuple of (features, event_features, target) for a given index.
+    - dataset (Dataset): A dataset with batched ``__getitems__`` support and
+      target-only reads.
 
     Keywords:
     - sample_size (int): The number of samples to use for computing the mean and standard deviation. Default is 100,000.
     - batch_size (int): The number of samples to process in each batch. Default is 2048.
     - num_workers (int): Number of DataLoader worker processes used for reads. Default is 4.
+    - pin_memory (bool): Whether to pin DataLoader memory. Default is False.
+    - persistent_workers (bool): Whether to keep DataLoader workers alive.
+      Used when ``num_workers`` is nonzero. Default is True.
+    - z_target (bool): Compute statistics for invariant masses from pair
+      targets instead of target columns.
+    - verbosity (int): Controls progress output. Default is 1.
 
     Returns:
-    - means: A tensor containing the mean of the target.
-    - stds: A tensor containing the standard deviation of the target.
+    - tuple: ``(target_mean, target_std)`` as float32 tensors.
     """
     batch_size = batch_size * 16 #Increased batch size for target calculations because of the low column amount.
     num_batches = sample_size // batch_size
@@ -527,7 +555,7 @@ def find_Z_peak(
     verbosity : int = 1,
 ) -> int:
     """
-    Given a path to H5 files, compute the invariant mass of Z bosons formed by pairs of particles (electrons, muons, or taus) and save the results to a CSV file. Optionally, apply a global mask to filter the particles.
+    Compute and save masses for events with exactly two selected particles.
 
     Arguments:
     - h5_files_path (str or Path): The path to a file or directory containing H5 files.
@@ -535,14 +563,16 @@ def find_Z_peak(
     Keywords:
     - csv_output_path (str): The path to the output CSV file where the Z masses will be saved. Default is "z_masses.csv".
     - namespace (str): The type of particles to consider for Z boson formation. Must be one of "electron", "muon", or "tau". Default is "electron".
-    - global_mask (array-like or bool): An optional mask to filter the particles. If False, no mask is applied. If provided, it should be a boolean array of the same length as the total number of particles across all H5 files.
-    - mix_files (str, Path, or list): Optional mixed H5 file(s), following H5EgammaDataset semantics.
-    - mixture_ratio (float): Fraction of rows selected from the main files when mixing.
+    - global_mask (array-like or bool): Optional boolean mask over the selected
+      particle rows across all main and mixed files. False disables masking.
+    - mix_files_path (str, Path, or list of Path): Optional mixed HDF5 files.
+    - mixture_ratio (float or None): Fraction of selected rows from the main
+      files when mixing.
     - mixture_seed (int): Seed used for deterministic mixture row selection.
     - verbosity (int): Level of verbosity for logging. Default is 1.
 
     Returns:
-    - int: Returns 1 upon successful completion.
+    - int: Returns 1 after saving the mass values.
     """
     print(f"Finding Z peak in H5 files at {h5_files_path}")
     h5_files = _h5_files_from_path(h5_files_path)
@@ -665,7 +695,7 @@ def find_Z_peak_pairs(
     verbosity : int = 1,
 ) -> int:
     """
-    Given a path to H5 files, compute the invariant mass of Z bosons formed by pairs of particles (electrons, muons, or taus) and save the results to a CSV file. Optionally, apply a global mask to filter the particles.
+    Compute and save masses for every unordered pair of selected particles.
 
     Arguments:
     - h5_files_path (str or Path): The path to a file or directory containing H5 files.
@@ -673,14 +703,16 @@ def find_Z_peak_pairs(
     Keywords:
     - csv_output_path (str): The path to the output CSV file where the Z masses will be saved. Default is "z_masses.csv".
     - namespace (str): The type of particles to consider for Z boson formation. Must be one of "electron", "muon", or "tau". Default is "electron".
-    - global_mask (array-like or bool): An optional mask to filter the pairs. If False, no mask is applied. If provided, it should be a boolean array of the same length as the total number of particle pairs across all H5 files.
-    - mix_files_path (str or Path): Optional path to mixed H5 file(s), following ZPairDataset semantics.
-    - mixture_ratio (float): Fraction of rows selected from the main files when mixing.
+    - global_mask (array-like or bool): Optional boolean mask over the
+      candidate-pair sequence across all files. False disables masking.
+    - mix_files_path (str, Path, or list of Path): Optional mixed HDF5 files.
+    - mixture_ratio (float or None): Fraction of selected rows from the main
+      files when mixing.
     - mixture_seed (int): Seed used for deterministic mixture row selection.
     - verbosity (int): Level of verbosity for logging. Default is 1.
     
     Returns:
-    - int: Returns 1 upon successful completion.
+    - int: Returns 1 after saving the mass values.
     """
     print(f"Finding Z peak in H5 files at {h5_files_path}")
     h5_files = _h5_files_from_path(h5_files_path)

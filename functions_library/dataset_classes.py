@@ -108,14 +108,20 @@ def _scan_h5_file_rows(
     valid_fields: dict[str, list[str]] | None = None,
 ) -> np.ndarray:
     """
-    Read one file's alignment and finite-field metadata in a worker.
+    Find rows valid for one HDF5 file in a metadata-scanning worker.
     
     Arguments:
     - path (Path): The path to the H5 file.
     - feature_names (list of str): The names of the features to check for alignment.
-    - y_source (str): The source of the target variable.
-    - y_fields (list of str): The fields of the target variable.
-    - valid_fields (dict): Feature names mapped to fields that must be finite.
+    - y_source (str): Preferred source of the target fields.
+    - y_fields (list of str): Requested target fields; each must resolve in
+      ``y_source`` or the configured fallback source and fields.
+    - fallback_source (str or None): Optional source used when a target field
+      is not present in ``y_source``.
+    - fallback_field (list of str or None): Position-matched fallback field
+      names, used when a requested field is absent from both sources.
+    - valid_fields (dict or None): Feature names mapped to fields whose
+      values must be finite. Missing features or fields are not filtered.
 
     Returns:
     - np.ndarray: An array of valid row indices.
@@ -163,15 +169,18 @@ def _build_file_pair_indices(
     exactly_two: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Build all pair and event indices for one file.
+    Build the selected unordered particle pairs and their event indices.
     
     Arguments:
     - path (Path): The path to the H5 file.
     - valid_rows (np.ndarray): An array of valid row indices.
     - feature_name (str): The name of the feature to build indices for.
+    - exactly_two (bool): If True, include only events with exactly two
+      selected rows; otherwise include all pairs from events with at least two.
 
     Returns:
-    - tuple[np.ndarray, np.ndarray]: A tuple containing the pair indices and event indices.
+    - tuple[np.ndarray, np.ndarray]: Pair row indices with shape ``(n, 2)``
+      and the corresponding event indices.
     """
     with h5py.File(path, "r") as h5_file:
         eventwise = h5_file["eventwise"]
@@ -233,29 +242,40 @@ def _build_file_pair_indices(
 
 class H5EgammaDataset(Dataset):
     """
-    Custom PyTorch Dataset class for loading and processing HDF5 files containing event and particle data.
-    This class supports filtering, mixing, and batching of data from multiple HDF5 files, and provides methods for reading structured data into flat arrays suitable for machine learning models.
-    Each instance of this class represents a dataset that can be used with PyTorch's DataLoader for efficient data loading and batching.
+    PyTorch dataset for aligned particle and event data stored in HDF5 files.
+
+    It supports feature selection, finite-value row filtering, deterministic
+    sampling from optional mixed files, and batched reads through
+    ``__getitems__``. Each item contains particle features, eventwise features,
+    target values, and a domain label (0 for a main file, 1 for a mixed file).
 
     Arguments:
-    - files (str or list of str): Path(s) to the HDF5 file(s) containing the dataset.
+    - files (str or list of str or Path): Main HDF5 file path(s).
 
     Keywords:
-    - y_source (str): The source of the target variable, either "truth" or "eventwise". Default is "truth".
-    - y_field (str or list of str): The field(s) to be used as the target variable. Default is "pt".
+    - y_source (str): Preferred source of the target fields. Default is "truth".
+    - y_field (str or list of str or None): Target field name(s), or None for
+      no target columns. Default is "pt".
     - fallback_source (str or None): The source of the fallback target variable. Default is None.
-    - fallback_field (str or list of str): Position-matched alternatives used when a field is unavailable from both sources. Default is None.
-    - exclude_fields (dict): Feature names mapped to lists of field names to exclude. Default is None which means all fields are included.
-    - exclude_features (list of str): List of feature names to exclude from the dataset. Default is None which means all features are included.
-    - include_fields (dict): Feature names mapped to lists of field names to include. Features not listed retain all fields. Default is None which means all fields are included.
-    - include_features (list of str): List of feature names to include in the dataset. Default is None which means all features are included.
-    - mix_files (str or list of str): Path(s) to additional HDF5 file(s) to mix with the main dataset. Default is None which means no mixing is applied.
-    - mixture_ratio (float): The ratio of the main dataset to the mixed dataset. Must be between 0 and 1. Default is None which means no mixing is applied.
+    - fallback_field (str or list of str or None): Position-matched target
+      field alternatives used from ``fallback_source`` when a requested field
+      is missing from both the preferred and fallback sources. Default is None.
+    - exclude_fields (dict or None): Feature names mapped to field names to
+      omit. Mutually exclusive with ``include_fields``.
+    - exclude_features (list of str or None): Feature names to omit.
+      Mutually exclusive with ``include_features``.
+    - include_fields (dict or None): Feature names mapped to fields to keep.
+      Features not listed retain all their fields.
+    - include_features (list of str or None): Feature names to keep.
+    - mix_files (str or list of str or Path or None): Additional HDF5 files
+      to sample alongside the main files.
+    - mixture_ratio (float or None): Fraction of selected rows drawn from the
+      main files; must be between 0 and 1 and is required with ``mix_files``.
     - mixture_seed (int): Random seed for reproducibility when mixing datasets. Default is 0.
     - metadata_workers (int): Number of concurrent workers used to scan files during construction. Default is 8.
     - metadata_backend (str): Scanner backend: "auto", "thread", or "process". Default is "auto".
-    - valid_fields (dict): Feature names mapped to fields that must be finite for a
-      row to be included. Default is None, which applies no finite-value filter.
+    - valid_fields (dict or None): Feature names mapped to fields whose values
+      must be finite for a row to be included. Default is None.
     """
     def __init__(
         self,
@@ -606,14 +626,19 @@ class H5EgammaDataset(Dataset):
 
     def _read_target(self, h5_file : h5py.File, indices : ArrayLike) -> np.ndarray:
         """
-        Read the target variable from the specified HDF5 file for the given indices. This method retrieves the values of the target variable fields and stacks them into a single array.
+        Read target columns for the requested row indices.
+
+        Fields are resolved independently against the preferred and fallback
+        sources. ``indices`` are applied directly to the selected source;
+        callers must provide event indices when reading eventwise targets.
 
         Arguments:
         - h5_file (h5py.File): The HDF5 file from which to read the target variable.
         - indices (array-like): The indices of the rows to read.
 
         Returns:
-        - numpy.ndarray: A stacked array containing the values of the target variable fields for the specified indices.
+        - numpy.ndarray: A two-dimensional float32 array with one column per
+          requested target field.
         """
         target_sources, target_fields = _resolve_target_source_and_fields(
             h5_file,
@@ -834,7 +859,10 @@ class H5EgammaDataset(Dataset):
         read_features : bool = True,
     ) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
         """
-        Read aligned rows from the specified HDF5 file for the given indices. This method attempts to read the rows in a few contiguous slices if possible, otherwise it reads them individually. It returns the rows and the sort order of the indices.
+        Read feature and target rows in sorted index order.
+
+        Contiguous spans or runs are used when possible. The returned sort
+        order lets the caller restore the input order.
 
         Arguments:
         - h5_file (h5py.File): The HDF5 file from which to read the rows.
@@ -844,7 +872,10 @@ class H5EgammaDataset(Dataset):
         - read_features (bool, optional): Whether to read feature rows. Set to False for target-only reads.
 
         Returns:
-        - tuple: A tuple containing the rows, target values, and the sort order of the indices.
+        - tuple: ``(rows, targets, sort_order)``. ``rows`` maps each feature
+          name to its structured array (or is empty when features are skipped),
+          ``targets`` is a float32 array, and ``sort_order`` is the permutation
+          used to sort ``indices``.
         """
         indices = np.asarray(indices, dtype=np.int64)
         target_sources, target_fields = _resolve_target_source_and_fields(
@@ -1003,7 +1034,7 @@ class H5EgammaDataset(Dataset):
         eventwise_features : dict | None = None
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Read a single data row from the specified HDF5 file and return it as a tuple of torch tensors for features, eventwise features, and target variable. This method can also read the HDF5 file if no data is set yet.
+        Read one particle row and its corresponding eventwise features.
 
         Arguments:
         - h5_file (h5py.File): The HDF5 file from which to read the data row.
@@ -1017,7 +1048,7 @@ class H5EgammaDataset(Dataset):
         - eventwise_features (dict): A dictionary of pre-read eventwise features for the events. If not provided, they will be read from the HDF5 file.
 
         Returns:
-        - tuple: A tuple containing the torch tensors for features, eventwise features, and target variable.
+        - tuple: ``(features, eventwise_features, target)`` as torch tensors.
         """
         if eventwise is None:
             eventwise = h5_file["eventwise"][:]
@@ -1079,7 +1110,7 @@ class H5EgammaDataset(Dataset):
     #Depreciated single row read function. Torch dataloader will call __getitems__ instead of this function.
     def __getitem__(self, index : int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Main read function for the dataset. It retrieves a single data row based on the provided index, reads the corresponding HDF5 file, and returns a tuple of torch tensors for features, eventwise features, and target variable.
+        Retrieve one row and return its features, target, and domain label.
 
         Arguments:
         - index (int): The global index of the data row to retrieve.
@@ -1105,17 +1136,21 @@ class H5EgammaDataset(Dataset):
         target_only : bool = False,
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] | list[torch.Tensor]:
         """
-        Main read function for the fully batched dataset. It groups the indices by file, reads the aligned rows in batches, and returns a list of feature-target pairs.
+        Retrieve multiple rows with grouped, batched HDF5 reads.
 
         Arguments:
         - indices (list): The global indices of the data rows to retrieve.
 
         Keywords:
-        - include_target (bool): Whether to include the target variable in the output.
-        - target_only (bool): Whether to return only targets and skip feature reads.
+        - include_target (bool): Whether to read target values. Targets are
+          also skipped when ``skip_target_reads`` is set on the dataset.
+        - target_only (bool): Whether to return only target tensors and skip
+          feature reads.
 
         Returns:
-        - list: A list of tuples containing the torch tensors for features, eventwise features, and target variable.
+        - list: When ``target_only`` is True, a list of target tensors;
+          otherwise a list of ``(features, eventwise_features, target,
+          domain_target)`` tuples.
         """
         include_target = include_target and not getattr(
             self, "skip_target_reads", False
@@ -1276,6 +1311,15 @@ class H5EgammaDatasetWrapper(Dataset):
 
     The parent dataset performs all file scanning and HDF5 reads. This wrapper
     only selects feature columns and target columns from the parent's outputs.
+
+    Arguments:
+    - dataset (H5EgammaDataset): Parent dataset to wrap.
+
+    Keywords:
+    - y_field (str or list of str or None): Subset of the parent's target
+      fields to return. Defaults to all parent targets.
+    - exclude_fields (dict or None): Feature names mapped to fields to omit.
+    - exclude_features (list of str or None): Feature groups to omit.
     """
 
     def __init__(
@@ -1455,8 +1499,33 @@ class NPYDataset(Dataset):
     """
     Load feature arrays and target CSVs saved by ``save_data_subset``.
 
+    ``dataset_type`` selects all rows or the training/validation portion of
+    the saved sample, and ``source`` selects MC, data, or both. Standard
+    samples return particle features, eventwise features, targets, and a
+    domain label (0 for MC, 1 for data).
+
     With ``z_pair=True``, each sample is returned as two lepton feature tensors,
-    eventwise features, paired targets, and a domain target.
+    eventwise features, paired targets, and the same domain label.
+
+    Arguments:
+    - library_path (str or Path): Directory containing the saved arrays and
+      target CSVs.
+    - data_type (str): Saved subset name, such as ``"egammas"``. Pair mode
+      selects the ``"z_pairs"`` files.
+
+    Keywords:
+    - target_column (list of str or None): Target CSV columns to load; None
+      selects all target columns.
+    - event_length (int): Number of trailing feature columns treated as
+      eventwise features. Default is 6.
+    - dataset_type (str): Select ``"all"``, ``"training"``, or
+      ``"validation"`` rows. Default is ``"all"``.
+    - validation_split (float): Fraction of rows assigned to validation.
+      Default is 0.25.
+    - source (str): Select ``"all"``, ``"mc"``, or ``"data"`` samples.
+      Default is ``"all"``.
+    - z_pair (bool): Load saved paired-particle arrays and targets.
+      Default is False.
     """
     def __init__(
         self,
@@ -1634,13 +1703,16 @@ class NPYDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, ...]:
         """
-        Main read function for the dataset. It retrieves a single data row based on the provided index and returns a tuple of torch tensors for features and target variable.
+        Retrieve one sample from the selected saved-data split.
 
         Arguments:
         - idx (int): The index of the data row to retrieve.
 
         Returns:
-        - tuple: A tuple containing the torch tensor for features and the torch tensor for the target variable.
+        - tuple: For standard samples, ``(features, eventwise_features,
+          target, domain_target)``; for pairs,
+          ``(lepton1, lepton2, eventwise_features, paired_target,
+          domain_target)``.
         """
         if self.z_pair:
             return (
@@ -1658,13 +1730,14 @@ class NPYDataset(Dataset):
 
     def __getitems__(self, indices: list[int]) -> list[tuple[torch.Tensor, ...]]:
         """
-        Main read function for the fully batched dataset. It retrieves multiple data rows based on the provided indices and returns a list of tuples of torch tensors for features and target variable.
+        Retrieve multiple samples, preserving the per-sample tuple structure.
         
         Arguments:
         - indices (list): A list of indices of the data rows to retrieve.
 
         Returns:
-        - list: A list of tuples, each containing the torch tensor for features and the torch tensor for the target variable.
+        - list: A list of per-sample tuples in the same format as
+          ``__getitem__``.
         """
         eventwise_features = self.eventwise_features[indices]
         targets = self.targets[indices]
@@ -1680,8 +1753,7 @@ class NPYDataset(Dataset):
                 domain_targets,
             ))
         features = self.features[indices]
-        batch = list(zip(features, eventwise_features, targets, domain_targets))
-        return batch
+        return list(zip(features, eventwise_features, targets, domain_targets))
         
 
 class ZPairDataset(H5EgammaDataset):
@@ -1772,13 +1844,15 @@ class ZPairDataset(H5EgammaDataset):
 
     def __getitem__(self, index : int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Main read function for the dataset. It retrieves a single pair of leptons based on the provided index, reads the corresponding HDF5 file, and returns a tuple of torch tensors for the features of both leptons, eventwise features, and target variable.
+        Retrieve one unordered particle pair and its eventwise features.
 
         Arguments:
         - index (int): The global index of the pair to retrieve.
 
         Returns:
-        - tuple: A tuple containing the torch tensors for the features of the first lepton, the features of the second lepton, eventwise features, and target variable.
+        - tuple: ``(lepton1_features, lepton2_features, eventwise_features,
+          paired_targets, domain_target)``. The target tensor contains one
+          target row for each lepton in the pair.
         """
         file_index, first_row, second_row, event_index = self._get_pair(index)
         h5_file = self._get_handle(file_index)
@@ -1819,16 +1893,21 @@ class ZPairDataset(H5EgammaDataset):
         include_target : bool = True,
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] | list[torch.Tensor]:
         """
-        Main read function for the fully batched dataset. It groups the indices by file, reads the aligned rows in batches, and returns a list of feature-target pairs for each lepton pair.
+        Retrieve multiple pairs with grouped, batched HDF5 reads.
 
         Arguments:
         - indices (list): The global indices of the pairs to retrieve.
 
         Keywords:
         - target_only (bool): Whether to return only pair targets and skip feature reads.
+        - include_target (bool): Accepted for compatibility with the parent
+          dataset; target reads are instead skipped when ``skip_target_reads``
+          is set on the dataset.
 
         Returns:
-        - list: A list of tuples containing the torch tensors for the features of both leptons, eventwise features, and target variable for each pair.
+        - list: A list of ``(lepton1_features, lepton2_features,
+          eventwise_features, paired_targets, domain_target)`` tuples, or a
+          list of paired target tensors when ``target_only`` is True.
         """
         skip_target_reads = getattr(self, "skip_target_reads", False)
         indices = list(indices)

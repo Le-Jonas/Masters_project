@@ -18,19 +18,28 @@ def fit_function(
     infobox : bool = True,
 ) -> tuple[ArrayLike, ArrayLike, float]:
     """
-    Fit a function to a histogram of data.
+    Fit a function to the binned, normalized distribution of data.
 
     Arguments:
-    - data (array-like): The data to fit.
+    - data (array-like): The samples to histogram and fit.
     - bins (int or array-like): The number of bins or the bin edges.
     - function (callable): The function to fit.
-    - initial_guess (array-like): The initial guess for the function parameters.
+    - initial_guess (array-like): Initial values for the function parameters.
 
     Keywords:
-    - limits (array-like): The limits for the function parameters. Default is None, which means no limits are applied.
+    - limits (array-like or None): Bounds for the fit parameters. If None,
+      parameters are unbounded.
+    - save_path (str or None): If provided, save a plot of the histogram and
+      fit to this path.
+    - data_truth (tuple or None): Optional ``(signal_predictions,
+      background_predictions, cut_value)`` data shown in the plot inset.
+    - infobox (bool): Whether to show fit statistics on the saved plot.
+      Defaults to True.
 
     Returns:
-    - tuple: A tuple containing the fitted parameters, their errors, and the chi-squared value.
+    - tuple: ``(parameters, errors, chi_squared, success)``. ``success`` is
+      1 if Minuit converged without reaching its call limit or EDM threshold,
+      otherwise 0.
     """
     counts, bin_edges = np.histogram(data, bins=bins)
     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
@@ -152,20 +161,23 @@ def fit_data_to_mc(
     save_path : str | None = None,
 ) -> tuple[float, float, float]:
     """
-    Fit data to a combination of signal and background Monte Carlo simulations.
+    Fit data to a normalized mixture of signal and background templates.
 
     Arguments:
     - data (array-like): The data to fit.
     - MC_sig (array-like): The signal Monte Carlo simulation.
     - MC_bkg (array-like): The background Monte Carlo simulation.
     - bins (int or array-like): The number of bins or the bin edges.
-    - guess_init (float): The initial guess for the signal strength.
-
     Keywords:
-    - premade_hists (bool): Whether the mc arrays are already histograms. Default is False.
+    - premade_hists (bool): If True, ``MC_sig`` and ``MC_bkg`` are bin counts
+      corresponding to ``bins``; otherwise they are samples to histogram.
+    - save_path (str or None): If provided, save a plot of the data and fitted
+      mixture to this path.
 
     Returns:
-    - tuple: A tuple containing the fitted parameters, their errors, and the chi-squared value.
+    - tuple: ``(signal_fraction, error, chi_squared, success)``. The signal
+      fraction is constrained to ``[0, 1]``; ``success`` is 1 on convergence
+      and 0 if Minuit reports a failed fit.
     """
     
     if premade_hists:
@@ -318,7 +330,8 @@ def exponential_decay(x : ArrayLike, amplitude : float, decay_constant : float, 
     - x (array-like): The input values.
     - amplitude (float): The amplitude of the exponential decay.
     - decay_constant (float): The decay constant of the exponential decay.
-    - x_range (tuple | None): The range of x values to consider. If None, the range is determined from the input values.
+    - x_range (tuple | None): The normalization interval ``(x_min, x_max)``.
+      If None, the minimum and maximum of ``x`` are used.
 
     Returns:
     - array-like: The values of the exponential decay function at the input values.
@@ -463,6 +476,8 @@ def true_data_fit(
     - alpha_cb (float): The alpha parameter of the Crystal Ball distribution.
     - n_cb (float): The n parameter of the Crystal Ball distribution.
     - decay_constant (float): The decay constant of the exponential decay function.
+    - x_range (tuple | None): The normalization interval passed to the
+      background exponential. If None, it is inferred from ``x``.
 
     Returns:
     - array-like: The values of the fitted distribution at the input values.
@@ -476,14 +491,20 @@ def true_data_fit(
 
 def kde_estimate(kernel_func, data, mesh, h, mesh_dim : int = 1):
     """
-    Input: 
-        mesh: a list of mesh arrays for each dimension
-        mesh_dim: the number of dimensions of the mesh
-        h: the bandwidth parameter for the kernel function
-        kernel_func: the normalized kernel function to apply to the distances
-        data: a list of data arrays for each dimension
-    Output:
-        The kernel density estimate evaluated on the mesh.
+    Evaluate a kernel density estimate on a one- or multi-dimensional mesh.
+
+    Arguments:
+        kernel_func: Callable that evaluates the kernel at distances and
+            bandwidth ``h``.
+        data: Sample coordinates; for multiple dimensions, provide one array
+            per dimension.
+        mesh: Evaluation coordinates. For multiple dimensions, provide one
+            mesh array per dimension.
+        h: Kernel bandwidth.
+        mesh_dim: Number of dimensions represented by ``mesh`` and ``data``.
+
+    Returns:
+        The mean kernel value at each mesh point.
     """
     if mesh_dim == 1:
         dist = mesh[..., None] - data
@@ -499,18 +520,73 @@ def kde_estimate(kernel_func, data, mesh, h, mesh_dim : int = 1):
         return np.sum(normal, axis=mesh_dim)/len(data[0])
 
 def epafunc(x, h):
+    """
+    Evaluate the one-dimensional Epanechnikov kernel.
+
+    Arguments:
+        x: Distances at which to evaluate the kernel.
+        h: Kernel bandwidth.
+
+    Returns:
+        Kernel values, zero outside the bandwidth.
+    """
     mask = np.abs(x) <= h
     return 0.75 * (1 - (x/h)**2)*mask / h 
 def gauss_func(x, h):
+    """
+    Evaluate a normalized Gaussian kernel.
+
+    Arguments:
+        x: Distances at which to evaluate the kernel.
+        h: Kernel bandwidth.
+
+    Returns:
+        Gaussian kernel values.
+    """
     return (1/(h*np.sqrt(2*np.pi))) * np.exp(-0.5 * (x/h)**2)
 def KDE(x, h, func, data):
+    """
+    Estimate a periodic one-dimensional density, wrapping distances over
+    24 hours.
+
+    Arguments:
+        x: Evaluation points in seconds.
+        h: Kernel bandwidth.
+        func: Kernel function accepting distances and bandwidth.
+        data: Sample points in seconds.
+
+    Returns:
+        Estimated density at each point in ``x``.
+    """
     diff = np.min([(x[:, None] - data)%(24*3600), (data - x[:, None])%(24*3600)], axis=0)
     normal = func(diff, h)
     return np.mean(normal, axis=1)
 def epafunc2D(x, h):
+    """
+    Evaluate a radially symmetric two-dimensional Epanechnikov kernel.
+
+    Arguments:
+        x: Radial distances.
+        h: Kernel bandwidth.
+
+    Returns:
+        Kernel values, zero outside the bandwidth.
+    """
     mask = np.abs(x) <= h
     return (2/(np.pi*h**2)) * (1 - (x/h)**2)*mask
 def KDE_2D(mesh, h, func, data):
+    """
+    Evaluate a two-dimensional kernel density estimate on ``mesh``.
+
+    Arguments:
+        mesh: Two coordinate mesh arrays.
+        h: Kernel bandwidth.
+        func: Radial kernel function accepting distances and bandwidth.
+        data: Pair of sample-coordinate arrays.
+
+    Returns:
+        Estimated density at each point of the mesh.
+    """
     dist = np.sqrt((mesh[0][:, :, None] - data[0])**2 + (mesh[1][:, :, None] - data[1])**2)
     normal = func(dist, h)
     return np.sum(normal, axis=2)/len(data[0])

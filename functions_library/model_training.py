@@ -18,7 +18,8 @@ def _move_to_device(values : tuple, device : torch.device) -> tuple:
     - device (torch.device): The device to move the values to.
 
     Returns:
-    - tuple: A tuple of the same structure as `values`, but with all tensors moved to the specified device.
+    - tuple: If ``values`` is a tuple, its elements moved to ``device``;
+      if ``values`` is None, returns ``(None, None)``.
     """
     return (
         tuple(value.to(device) for value in values)
@@ -54,7 +55,7 @@ def _predict_mask(
     inputs: torch.Tensor | tuple,
     eventwise_features: torch.Tensor,
 ) -> torch.Tensor:
-    """Return a boolean mask from one positive logit per input pair."""
+    """Keep inputs whose mask-model output is greater than ``-2``."""
     with torch.inference_mode():
         mask_output = _call_with_inputs(mask_model, inputs, eventwise_features)
     if mask_output.numel() != eventwise_features.shape[0]:
@@ -86,17 +87,21 @@ def _normalize_inputs(inputs : torch.Tensor | tuple, means : torch.Tensor, stds 
 
 def _tuple_unpack_to_device(data : tuple, device : torch.device) -> tuple:
     """
-    Unpack a tuple of data and move each element to the specified device.
+    Unpack a collated dataset batch and move its tensors to ``device``.
+
+    Standard batches contain ``(features, eventwise_features, targets)`` or
+    the same values followed by a domain target. Pair batches contain separate
+    tensors for both particles before the eventwise features.
 
     Arguments:
     - data (tuple): A tuple containing the data to unpack and move.
     - device (torch.device): The device to move the data to.
 
     Returns:
-    - inputs (torch.Tensor or tuple): The input tensor(s) moved to the specified device.
-    - eventwise_features (torch.Tensor): The eventwise features moved to the specified device.
-    - targets (torch.Tensor): The target tensor moved to the specified device.
-    - domain_targets (torch.Tensor): The domain target tensor moved to the specified device.
+    - tuple: ``(inputs, eventwise_features, targets, domain_targets)``.
+      ``inputs`` is a tensor for standard samples or a pair of tensors for
+      pair samples; ``domain_targets`` is None when the batch has no domain
+      labels.
     """
     domain_targets = None
     
@@ -160,7 +165,7 @@ def _domain_loss(
     logits: torch.Tensor,
     targets: torch.Tensor,
 ) -> torch.Tensor:
-    """Calculate the unweighted adversarial domain loss."""
+    """Calculate the mean, unreduced domain-classification loss."""
     unreduced_loss = _unreduced_loss(loss_function)
     if logits.ndim == 1 or logits.shape[-1] == 1:
         logits = logits.reshape(-1)
@@ -226,13 +231,15 @@ def _domain_logits(
 
 def _prepare_z_targets(targets : torch.Tensor) -> torch.Tensor:
     """
-    Prepare z targets for training by converting them to a z target format.
+    Compute invariant masses from pair targets.
 
     Arguments:
-    - targets (torch.Tensor): The target tensor to prepare.
+    - targets (torch.Tensor): Pair targets with shape ``(batch, 2, 3)`` or
+      ``(batch, 2, 4)``. The first three fields are ``pt``, ``eta``, and
+      ``phi``; the optional fourth field is energy.
 
     Returns:
-    - torch.Tensor: The prepared z target tensor.
+    - torch.Tensor: One invariant mass per pair, with shape ``(batch,)``.
     """
     if targets.shape[-1] < 3 or targets.shape[1] != 2:
         raise ValueError(
@@ -261,15 +268,19 @@ def _prepare_z_targets(targets : torch.Tensor) -> torch.Tensor:
 
 def _prepare_predict_outputs(outputs: torch.Tensor, device: torch.device, norm_target: tuple | None, variance_target: bool, gev_target: bool = False) -> torch.Tensor:
     """
-    Prepare the outputs of the model for prediction by applying inverse normalization and transformations based on the provided flags.
+    Convert model outputs back to the requested prediction scale.
 
     Arguments:
     - outputs (torch.Tensor): The output tensor from the model.
     - device (torch.device): The device to move the outputs to.
     - norm_target (tuple or None): A tuple containing the mean and standard deviation for target normalization. If provided, the outputs will be denormalized.
+    - variance_target (bool): Interpret outputs as log variances and exponentiate
+      half of each value to return standard deviations.
+    - gev_target (bool): Apply the configured GeV conversion when target
+      normalization is not supplied.
 
     Returns:
-    - torch.Tensor: The prepared output tensor for prediction.
+    - torch.Tensor: Denormalized or converted outputs.
     """
     if variance_target:
         outputs = torch.exp(0.5 * outputs)
@@ -475,7 +486,8 @@ def train_model(
 
     ) -> tuple[torch.nn.Module, list, list]:
     """
-    Train a PyTorch model using the provided training and validation data loaders, optimizer, and loss function.
+    Train a PyTorch model and retain the weights with the lowest validation
+    loss.
 
     Arguments:
     - model (torch.nn.Module): The PyTorch model to train.
@@ -489,25 +501,51 @@ def train_model(
     - device (str or torch.device): The device to use for training (e.g., 'cpu' or 'cuda'). Default is 'cpu'.
     - means (tuple): A tuple containing the means for input normalization. Default is None.
     - stds (tuple): A tuple containing the standard deviations for input normalization. Default is None.
-    - binary_target (bool or float): Whether to convert the target values to a binary format. If a float is provided, it will be used as the value to consider as the positive class (1.0). Default is False.
+    - binary_target (bool or float): If truthy, convert targets equal to this
+      value into positive binary labels. ``True`` selects value 1. Default is
+      False.
+    - z_target (bool): Compute invariant-mass targets from pair kinematics.
+    - norm_target (tuple or None): Target mean and standard deviation used to
+      normalize targets during training and reverse normalization for
+      predictions. Default is None.
+    - gev_target (bool): Scale targets to the configured GeV training units.
+    - domain (str): How mixed-domain binary targets are handled: ``"bool"``
+      preserves weak labels for mixed samples; ``"int"`` converts all samples.
+      Default is ``"bool"``.
     - domain_adversary (torch.nn.Module, optional): Domain classifier applied
       to the model embedding. Default is None.
     - domain_loss_function (callable, optional): Unreduced-capable domain
       loss, such as ``BCEWithLogitsLoss``. Default is None.
     - gradient_reversal (torch.nn.Module, optional): Gradient-reversal module
       applied before the domain classifier. Required for adversarial training.
-    - domain_loss_weight (float): Weight of the domain loss. Default is 1.0.
+    - domain_loss_weight (float): Weight of the adversarial domain loss.
+      Default is 1.0.
     - mixed_target_loss_weight (float): Relative weight for the physics loss
       for samples with domain target 1, whose targets are weak labels.
       Default is 0.25.
-    - discard_remainder (bool): Whether to discard rows that do not keep the wanted mixture ratio for the dataset.
-    - z_target (bool): Whether to use a z target for training. This will need the correct y_fields to be set in the dataset. Default is False.
-    - norm_target (tuple): A tuple containing the mean and standard deviation for target normalization. Default is None.
+    - domain_input (bool): Append the domain label to eventwise features.
+    - discard_remainder (bool): Retained for compatibility; batch remainder
+      handling is controlled by the loader's sampler.
+    - periodic_save_interval (int or None): Save the best model state at each
+      interval of epochs when a save path is also set.
+    - periodic_save_path (str or None): Path for periodic best-model
+      checkpoints.
+    - mask_model (torch.nn.Module or None): Frozen model used to filter
+      predictions and targets during training.
+    - variance_target (torch.nn.Module or None): Frozen value model supplied
+      to loss functions that estimate uncertainty around fixed predictions.
+    - z_pid (tuple): ``(enabled, type_model, isolation_model)``; when enabled,
+      use these frozen particle-pair models to construct inputs and require
+      ``norm_target``.
+    - verbosity (int): Controls progress output; values below 0 suppress
+      epoch summaries.
+    - epoch_callback (callable or None): Called with ``(epoch_index,
+      best_validation_loss)`` after each epoch.
 
     Returns:
-    - model (torch.nn.Module): The trained PyTorch model.
-    - train_losses (list): A list of training losses for each epoch.
-    - val_losses (list): A list of validation losses for each epoch.
+    - tuple: ``(train_losses, val_losses)``, containing the mean training and
+      validation losses for each epoch. The best model weights are loaded into
+      ``model`` before returning.
     """
     if domain_adversary is not None and domain_loss_function is None:
         raise ValueError(
@@ -736,7 +774,7 @@ def validate_model(
         verbosity : int = 1
         ) -> float:
     """
-    Validate a PyTorch model using the provided validation data loader and loss function.
+    Evaluate the task and optional domain losses on a validation loader.
 
     Arguments:
     - model (torch.nn.Module): The PyTorch model to validate.
@@ -747,19 +785,35 @@ def validate_model(
     - device (str or torch.device): The device to use for validation (e.g., 'cpu' or 'cuda'). Default is 'cpu'.
     - means (tuple): A tuple containing the means for input normalization. Default is None.
     - stds (tuple): A tuple containing the standard deviations for input normalization. Default is None.
-    - binary_target (bool or float): Whether to convert the target values to a binary format. If a float is provided, it will be used as the value to consider as the positive class (1.0). Default is False.
+    - binary_target (bool or float): If truthy, convert targets equal to this
+      value into positive binary labels. ``True`` selects value 1. Default is
+      False.
+    - domain (str): Mixed-domain binary-target handling mode (``"bool"`` or
+      ``"int"``). Default is ``"bool"``.
     - domain_adversary (torch.nn.Module, optional): Domain classifier applied
       to the model embedding. Default is None.
     - domain_loss_function (callable, optional): Domain loss function.
     - gradient_reversal (torch.nn.Module, optional): Gradient-reversal module
       applied before the domain classifier.
-    - domain_loss_weight (float): Weight of the domain loss. Default is 1.0.
+    - domain_loss_weight (float): Weight of the adversarial domain loss.
+      Default is 1.0.
     - mixed_target_loss_weight (float): Relative weight for the physics loss
       for domain target 1, whose targets are weak labels. Default is 0.25.
-    - z_target (bool): Whether to use a z target for validation. This will need the correct y_fields to be set in the dataset. Default is False.
+    - domain_input (bool): Append the domain label to eventwise features.
+    - z_target (bool): Compute invariant-mass targets from pair kinematics.
+    - norm_target (tuple or None): Target mean and standard deviation used
+      for target normalization. Default is None.
+    - gev_target (bool): Scale targets to the configured GeV training units.
+    - mask_model (torch.nn.Module or None): Frozen model used to filter
+      predictions and targets.
+    - variance_target (torch.nn.Module or None): Frozen model providing fixed
+      value predictions to variance loss functions.
+    - z_pid (tuple): Optional ``(enabled, type_model, isolation_model)``
+      configuration used to construct pair inputs.
+    - verbosity (int): Controls progress output.
 
     Returns:
-    - float: The average validation loss over the entire validation dataset.
+    - float: Mean combined loss across samples retained by preprocessing.
     """
     if domain_adversary is not None and domain_loss_function is None:
         raise ValueError(
@@ -867,7 +921,7 @@ def predict(
     verbosity : int = 1
 ) -> np.ndarray:
     """
-    Predict using a trained PyTorch model on the provided test data loader.
+    Predict with a trained model and convert outputs to their requested scale.
 
     Arguments:
     - model (torch.nn.Module): The trained PyTorch model to use for prediction.
@@ -875,11 +929,22 @@ def predict(
 
     Keywords:
     - device (str or torch.device): The device to use for prediction (e.g., 'cpu' or 'cuda'). Default is 'cpu'.
-    - means (tuple): A tuple containing the means for input normalization. Default is None.
-    - stds (tuple): A tuple containing the standard deviations for input normalization. Default is None.
+    - means (tuple or None): Particle and eventwise input means.
+    - stds (tuple or None): Particle and eventwise input standard deviations.
+    - norm_target (tuple or None): Target mean and standard deviation used to
+      reverse target normalization.
+    - variance_target (bool): Convert log-variance outputs to standard
+      deviations.
+    - gev_target (bool): Apply the configured GeV conversion when target
+      normalization is not supplied.
+    - domain_input (bool or int): If True, append each sample's domain label to
+      eventwise features; if an integer, append that constant domain value.
+    - verbosity (int): Controls progress output.
     
     Returns:
-    - predictions (numpy.ndarray): An array of predicted values.
+    - predictions (numpy.ndarray): Concatenated predictions in loader order.
+      The dataset's target reads are temporarily disabled when supported and
+      restored before return.
     """
     model.eval()
     predictions = []
@@ -971,6 +1036,67 @@ def compressed_training_function(
     verbosity : int = 1,
     epoch_callback : Callable[[int, float], None] | None = None,
 ) -> tuple[torch.nn.Module, list, list]:
+    """
+    Create datasets, loaders, models, and optimizer, then train the model.
+
+    The HDF5 or saved-NumPy datasets are split into training and validation
+    subsets. Normalization values are loaded from ``means_library_path``;
+    model and optimizer instances are created from the supplied classes and
+    keyword arguments.
+
+    Arguments:
+    - h5_files (list of str): Main HDF5 files.
+    - dataset_class (type): Dataset class used for HDF5 training.
+    - nn_model (type): Model class instantiated for training.
+    - model_kwargs (dict): Model constructor keyword arguments.
+    - loss_function (torch.nn.Module): Task loss.
+    - optimizer_class (type): Optimizer class.
+    - optimizer_kwargs (dict): Optimizer constructor keyword arguments.
+
+    Keywords:
+    - num_epochs (int): Training epochs. Default is 10.
+    - mix_files (list of str or None): Additional mixed-source files.
+    - mixture_ratio (float): Main-source fraction when mixing. Default is 0.5.
+    - exclude_features, exclude_fields: Feature groups or fields to omit.
+    - y_source, y_field: Preferred target source and field(s).
+    - fallback_source, fallback_field: Optional target fallback source and
+      position-matched field(s).
+    - valid_fields (dict or None): Fields required to be finite.
+    - batch_size (int): Samples per batch. Default is 4096.
+    - num_workers (int): DataLoader worker count. Default is 8.
+    - prefetch_factor (int): Batches prefetched per worker. Default is 2.
+    - persistent_workers (bool): Keep workers alive between epochs.
+    - pin_memory (bool): Pin DataLoader memory.
+    - domain_adversary (bool): Enable adversarial domain classification.
+    - gradient_reversal_strength (float): Gradient-reversal scale.
+    - domain_loss_weight (float): Weight of adversarial loss.
+    - domain_loss_function (callable or None): Optional domain loss.
+    - mixed_target_loss_weight (float): Weight for weak mixed-source targets.
+    - domain_input (bool): Append the domain label to eventwise features.
+    - binary_target (bool or float): Optional positive target value to classify.
+    - validation_split (float): Fraction assigned to validation.
+    - use_old_model (torch.nn.Module or bool): Existing model instance to train
+      instead of constructing one.
+    - discard_remainder (bool): Drop incomplete mixture-ratio batches.
+    - domain (str): Mixed-domain target mode (``"bool"`` or ``"int"``).
+    - z_target (bool): Train on invariant masses derived from pair targets.
+    - norm_target (bool or None): Whether to normalize targets.
+    - gev_target (bool): Apply the configured GeV target scaling.
+    - periodic_save_interval (int or None): Epoch interval for checkpointing.
+    - periodic_save_path (str or None): Checkpoint destination.
+    - use_mask (bool or str): Optional mask-model checkpoint path.
+    - variance_target (str or bool): Optional fixed-value model checkpoint.
+    - means_library_path (str or Path): Normalization-statistics directory.
+    - z_pid (tuple): Enable and provide type/isolation checkpoint paths.
+    - npy_training (bool or Path): Use saved NumPy data when truthy.
+    - verbosity (int): Controls progress output.
+    - epoch_callback (callable or None): Called with epoch index and best
+      validation loss after each epoch.
+
+    Returns:
+    - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
+      The loss lists contain one average value per epoch.
+    """
     train_size_egam = int((1 - validation_split) * len(h5_files))
     train_size_data = int((1 - validation_split) * len(mix_files))
 
