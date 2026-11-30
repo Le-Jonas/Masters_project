@@ -453,6 +453,25 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
 
     return inputs, eventwise_features, targets, domain_targets, skip_batch
 
+def _create_synthetic_background(
+    inputs: tuple[torch.Tensor, torch.Tensor],
+) -> tuple[torch.Tensor | tuple, torch.Tensor]:
+    """
+    Create synthetic background samples by shuffling the lepton 2 particle features across the batch.
+
+
+    Returns:
+    - tuple: A tuple containing the original inputs and the shuffled eventwise features.
+    """
+    if not isinstance(inputs, tuple) or len(inputs) != 2:
+        raise ValueError("Inputs must be a tuple of two tensors for lepton 1 and lepton 2 features. Synthetic background creation is only applicable for pair datasets with classification targets.")
+
+    lepton1_features, lepton2_features = inputs
+    batch_size = lepton1_features.shape[0]
+    lepton2_indices = torch.randperm(batch_size, device=lepton2_features.device)
+    shuffled_lepton2_features = lepton2_features[lepton2_indices]
+    return (lepton1_features, shuffled_lepton2_features)
+
 
 def train_model(
         model : torch.nn.Module, 
@@ -483,6 +502,7 @@ def train_model(
         z_pid : tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
         verbosity : int = 1,
         epoch_callback : Callable[[int, float], None] | None = None,
+        synthetic_background : bool = False,
 
     ) -> tuple[torch.nn.Module, list, list]:
     """
@@ -541,6 +561,8 @@ def train_model(
       epoch summaries.
     - epoch_callback (callable or None): Called with ``(epoch_index,
       best_validation_loss)`` after each epoch.
+    - synthetic_background (bool): When True, create synthetic background
+      samples by shuffling the lepton 2 particle features across the batch.
 
     Returns:
     - tuple: ``(train_losses, val_losses)``, containing the mean training and
@@ -624,6 +646,13 @@ def train_model(
             inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, mask_model = mask_model, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches))
             if skip_batch:
                 continue
+
+            if synthetic_background:
+                synthetic_inputs = _create_synthetic_background(inputs)
+                inputs = torch.cat((inputs[0], synthetic_inputs[0]), dim=0), torch.cat((inputs[1], synthetic_inputs[1]), dim=0)
+                eventwise_features = torch.cat((eventwise_features, eventwise_features), dim=0)
+                targets = torch.cat((targets, torch.zeros_like(targets)), dim=0)
+                domain_targets = torch.cat((domain_targets, torch.ones_like(domain_targets)), dim=0)
 
             optimizer.zero_grad()
             outputs = _call_with_inputs(model, inputs, eventwise_features)
