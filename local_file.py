@@ -225,8 +225,8 @@ def _write(write_string):
     if write_string == "data_to_subset":
         file_lists = [[h5_files_egam1, "sig"], [h5_files_egam7, "bkg"], [h5_files_data, "data"]]
         for list in file_lists:
-            y_field = ["truthOrigin", "pt", "eta", "phi", "z0", "sig_z0"]
-            fallback_field = ["passid_Loose", "pt", "eta", "phi", "z0", "sig_z0"]
+            y_field = ["truthType"]
+            fallback_field = ["passid_Loose"]
             data_loading.save_data_subset(
                 list[0],
                 subset_path,
@@ -237,8 +237,16 @@ def _write(write_string):
                 sample_size = 50_000,
                 y_field = y_field,
                 fallback_field = fallback_field,
-                z_pair = True,
+                z_pair = False,
             )
+
+    if write_string == "save_field_names":
+        dataset = dataset_classes.H5EgammaDataset(
+            h5_files_egam1[0],
+            exclude_features = ["truth"],
+            exclude_fields = valid_fields,
+        )
+        np.savetxt(subset_path / "field_names_egammas.csv", dataset.fields, delimiter=",", fmt="%s")
     print("Writing completed successfully.")
     return 1
 
@@ -513,13 +521,13 @@ if __name__ == "__main__":
     variables = ["origin"]
 
     time_start = time.perf_counter()
-    #_write("data_to_subset")
+    _write("data_to_subset")
     #_train(30, save_model=True)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)
     #_optimize(30)
-    _test_optimization("./optuna_results")
+    #_test_optimization("./optuna_results")
     time_end = time.perf_counter()
     print(f"Total execution time: {time_end - time_start:.2f} seconds")
 
