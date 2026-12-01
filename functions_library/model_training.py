@@ -502,6 +502,7 @@ def train_model(
         z_pid : tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
         verbosity : int = 1,
         epoch_callback : Callable[[int, float], None] | None = None,
+        early_stopping : int | None = None,
         synthetic_background : bool = False,
 
     ) -> tuple[torch.nn.Module, list, list]:
@@ -561,6 +562,8 @@ def train_model(
       epoch summaries.
     - epoch_callback (callable or None): Called with ``(epoch_index,
       best_validation_loss)`` after each epoch.
+    - early_stopping (int or None): Stop training if the validation loss does not improve for this many epochs. 
+      Default is None (no early stopping).
     - synthetic_background (bool): When True, create synthetic background
       samples by shuffling the lepton 2 particle features across the batch.
 
@@ -768,6 +771,11 @@ def train_model(
                     print(f"Model saved at epoch {epoch + 1} to {periodic_save_path}")
         if epoch_callback is not None:
             epoch_callback(epoch, min(val_losses))
+        if early_stopping is not None and len(val_losses) > early_stopping:
+            if all(val_losses[-early_stopping:] > best_val_loss):
+                if verbosity > -1:
+                    print(f"Early stopping triggered at epoch {epoch + 1}.")
+                break
 
     # Load the best model state before returning
     if best_model_state is not None:
@@ -1064,6 +1072,7 @@ def compressed_training_function(
     npy_training : bool | Path = False,
     verbosity : int = 1,
     epoch_callback : Callable[[int, float], None] | None = None,
+    early_stopping : int | None = None,
 ) -> tuple[torch.nn.Module, list, list]:
     """
     Create datasets, loaders, models, and optimizer, then train the model.
@@ -1121,7 +1130,8 @@ def compressed_training_function(
     - verbosity (int): Controls progress output.
     - epoch_callback (callable or None): Called with epoch index and best
       validation loss after each epoch.
-
+    - early_stopping (int or None): Stop training if the validation loss does not improve for this many epochs. 
+      Default is None (no early stopping).
     Returns:
     - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
       The loss lists contain one average value per epoch.
@@ -1326,5 +1336,6 @@ def compressed_training_function(
                                            z_pid = (z_pid[0], type_model, isolation_model) if z_pid[0] else (False, None, None),
                                            verbosity = verbosity,
                                            epoch_callback = epoch_callback,
+                                           early_stopping = early_stopping,
                                            )
     return model, train_losses, val_losses, means, stds, norm_target

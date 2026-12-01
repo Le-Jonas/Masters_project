@@ -225,8 +225,8 @@ def _write(write_string):
     if write_string == "data_to_subset":
         file_lists = [[h5_files_egam1, "sig"], [h5_files_egam7, "bkg"], [h5_files_data, "data"]]
         for list in file_lists:
-            y_field = ["pt"]
-            fallback_field = ["pt"]
+            y_field = ["truthOrigin", "pt", "eta", "phi", "z0", "sig_z0"]
+            fallback_field = ["passid_Loose", "pt", "eta", "phi", "z0", "sig_z0"]
             data_loading.save_data_subset(
                 list[0],
                 subset_path,
@@ -234,7 +234,7 @@ def _write(write_string):
                 valid_fields = valid_fields,
                 exclude_features = ["truth"],
                 exclude_fields = valid_fields,
-                sample_size = 20_000,
+                sample_size = 50_000,
                 y_field = y_field,
                 fallback_field = fallback_field,
                 z_pair = True,
@@ -394,8 +394,8 @@ def _optimize(n_trials: int):
     def objective(trial):
         global npy_lr_modify
         # Define the hyperparameter search space
-        if False:
-            learning_rate = trial.suggest_float('learning_rate', 5e-6, 1e-2, log=True)
+        if True:
+            learning_rate = trial.suggest_float('learning_rate', 5e-6, 5e-4, log=True)
             beta1 = trial.suggest_float('beta1', 0.25, 1.0)
             beta2 = trial.suggest_float('beta2', 0.50, 1.0)
             weight_decay = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
@@ -406,7 +406,7 @@ def _optimize(n_trials: int):
 
             npy_lr_modify = True
 
-        if True:
+        if False:
             particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 8, 64, step=8)
             event_hidden_sizes = trial.suggest_int('event_hidden_sizes', 8, 64, step=8)
             consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 4, min(256, particle_hidden_sizes//2), step=4)
@@ -459,7 +459,7 @@ def _optimize(n_trials: int):
 
     return 1
 
-def _test_optimization(optuna_res : str):
+def _test_optimization(optuna_res : str | Path):
     global npy_lr_modify
     
     if len(variables) != 1:
@@ -477,13 +477,13 @@ def _test_optimization(optuna_res : str):
 
     for trial in top_results:
         params = trial["params"]
-        model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [1024] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
-        model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
-        model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [8]
-        #optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
-        #optimizer_kwargs_dict[variables[0]]["betas"] = (params['beta1'], params['beta2'])
-        #optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
-        #npy_lr_modify = True
+        #model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [64] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
+        #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
+        #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [8]
+        optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
+        optimizer_kwargs_dict[variables[0]]["betas"] = (params['beta1'], params['beta2'])
+        optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
+        npy_lr_modify = True
 
         losses = []
         for _ in range(3):
@@ -502,24 +502,24 @@ if __name__ == "__main__":
     from pathlib import Path
     from datetime import date
     import time
-    #import optuna as opt
+    import optuna as opt
     import json
 
-    system_string = "Desktop/Masters" #Laptop path
-    #system_string = "Coding/Master" #Desktop path
+    #system_string = "Desktop/Masters" #Laptop path
+    system_string = "Coding/Master" #Desktop path
 
     npy_training = "./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = True
     variables = ["origin"]
 
     time_start = time.perf_counter()
-    _write("data_to_subset")
+    #_write("data_to_subset")
     #_train(30, save_model=True)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)
     #_optimize(30)
-    #_test_optimization("./optuna_results")
+    _test_optimization("./optuna_results")
     time_end = time.perf_counter()
     print(f"Total execution time: {time_end - time_start:.2f} seconds")
 
