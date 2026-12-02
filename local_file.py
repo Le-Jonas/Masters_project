@@ -14,10 +14,11 @@ def _find_h5_files(base_string: str ) -> tuple:
 
 
 
-def _train(n_epoch : int, save_model : bool = True, trial = None):
+def _train(n_epoch : int, save_model : bool = True, trial = None, skip_input_proj : bool = True):
     global npy_lr_modify
     # Choose two folders from the same particle type and simulation category.
-    base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
+    #base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
+    base_string = f"Desktop/Thesis/h5/" #Path for Oscar
     h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
 
     exclude_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"], "eventwise": ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}
@@ -101,6 +102,7 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 prefetch_factor = None,
                 persistent_workers = False,
                 epoch_callback = epoch_callback,
+                muon_skip_particle_input_projection = skip_input_proj,
             )
             if save_model:
                 torch.save(model.state_dict(), f"./models_library/model_{variable_name}.pth")
@@ -161,7 +163,8 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
     return min(val_losses)
 
 def _write(write_string):
-    base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
+    #base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
+    base_string = f"Desktop/Thesis/h5/" #Path for Oscar
     h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
 
     validation_split = 0.25
@@ -528,16 +531,22 @@ if __name__ == "__main__":
     npy_lr_modify = True
     variables = ["type"]
 
+    _write("data_to_subset")
+
     time_start = time.perf_counter()
-    #_write("data_to_subset")
-    _train(1, save_model=False)
+    
+    _train(3, save_model=False, skip_input_proj = True)
+    time_end = time.perf_counter()
+    time_start2 = time.perf_counter()
+    _train(3, save_model=False, skip_input_proj = False)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")
-    time_end = time.perf_counter()
-    print(f"Total execution time: {time_end - time_start:.2f} seconds")
+    time_end2 = time.perf_counter()
+    print(f"Total execution time for skipped first weights: {time_end - time_start:.2f} seconds")
+    print(f"Total execution time for non-skipped first weights: {time_end2 - time_start2:.2f} seconds")
 
 
 #TESTING OUTPUT

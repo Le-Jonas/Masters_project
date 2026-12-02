@@ -11,25 +11,44 @@ gev_multiplier = 100/3
 
 def _create_optimizer(
     optimizer_class: type[torch.optim.Optimizer],
-    parameters: list[torch.nn.Parameter],
+    named_parameters: list[tuple[str, torch.nn.Parameter]],
     optimizer_kwargs: dict,
+    muon_skip_particle_input_projection: bool = True,
 ) -> torch.optim.Optimizer | list[torch.optim.Optimizer]:
+    parameters = [parameter for _, parameter in named_parameters]
     if optimizer_class is not torch.optim.Muon:
         return optimizer_class(parameters, **optimizer_kwargs)
 
-    matrix_parameters = [parameter for parameter in parameters if parameter.ndim == 2]
-    other_parameters = [parameter for parameter in parameters if parameter.ndim != 2]
-    if not matrix_parameters:
+    adamw_parameter_names = (
+        {
+            "particle_branch.0.weight",
+            "particle1_branch.0.weight",
+            "particle2_branch.0.weight",
+        }
+        if muon_skip_particle_input_projection
+        else set()
+    )
+    muon_parameters = [
+        parameter
+        for name, parameter in named_parameters
+        if parameter.ndim == 2 and name not in adamw_parameter_names
+    ]
+    adamw_parameters = [
+        parameter
+        for name, parameter in named_parameters
+        if parameter.ndim != 2 or name in adamw_parameter_names
+    ]
+    if not muon_parameters:
         raise ValueError("Muon requires at least one 2D parameter.")
 
-    optimizers = [torch.optim.Muon(matrix_parameters, **optimizer_kwargs)]
-    if other_parameters:
+    optimizers = [torch.optim.Muon(muon_parameters, **optimizer_kwargs)]
+    if adamw_parameters:
         adamw_kwargs = {
             key: optimizer_kwargs[key]
             for key in ("lr", "weight_decay", "eps")
             if key in optimizer_kwargs
         }
-        optimizers.append(torch.optim.AdamW(other_parameters, **adamw_kwargs))
+        optimizers.append(torch.optim.AdamW(adamw_parameters, **adamw_kwargs))
     return optimizers
 
 def _move_to_device(values : tuple, device : torch.device) -> tuple:
@@ -1137,6 +1156,7 @@ def compressed_training_function(
     verbosity : int = 1,
     epoch_callback : Callable[[int, float], None] | None = None,
     early_stopping : int | None = None,
+    muon_skip_particle_input_projection: bool = True,
 ) -> tuple[torch.nn.Module, list, list]:
     """
     Create datasets, loaders, models, and optimizer, then train the model.
@@ -1153,7 +1173,8 @@ def compressed_training_function(
     - model_kwargs (dict): Model constructor keyword arguments.
     - loss_function (torch.nn.Module): Task loss.
     - optimizer_class (type): Optimizer class. Muon is combined with AdamW for
-      parameters that are not 2D.
+      non-2D parameters and, by default, the first particle-branch projection
+      weights.
     - optimizer_kwargs (dict): Keyword arguments for the selected optimizer.
       With Muon, ``lr``, ``weight_decay``, and ``eps`` are also used for AdamW.
 
@@ -1198,10 +1219,15 @@ def compressed_training_function(
       validation loss after each epoch.
     - early_stopping (int or None): Stop training if the validation loss does not improve for this many epochs. 
       Default is None (no early stopping).
+    - muon_skip_particle_input_projection (bool): Keep the first particle
+      input projection weight(s) on AdamW instead of Muon. Default is True.
     Returns:
     - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
       The loss lists contain one average value per epoch.
     """
+    if not isinstance(muon_skip_particle_input_projection, bool):
+        raise TypeError("muon_skip_particle_input_projection must be a boolean.")
+
     train_size_egam = int((1 - validation_split) * len(h5_files))
     train_size_data = int((1 - validation_split) * len(mix_files))
 
@@ -1371,10 +1397,18 @@ def compressed_training_function(
         domain_adversary = None
         gradient_reversal = None
 
-    parameters = list(model.parameters())
+    named_parameters = list(model.named_parameters())
     if domain_adversary is not None:
-        parameters.extend(domain_adversary.parameters())
-    optimizer = _create_optimizer(optimizer_class, parameters, optimizer_kwargs)
+        named_parameters.extend(
+            (f"domain_adversary.{name}", parameter)
+            for name, parameter in domain_adversary.named_parameters()
+        )
+    optimizer = _create_optimizer(
+        optimizer_class,
+        named_parameters,
+        optimizer_kwargs,
+        muon_skip_particle_input_projection,
+    )
 
     print(f"Model parameters: {model_kwargs}")
     print(f"Optimizer parameters: {optimizer_kwargs}")
