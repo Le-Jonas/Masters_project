@@ -831,6 +831,11 @@ def train_model(
             verbosity=verbosity,
             gev_target=gev_target,
         )
+
+        if not torch.isfinite(torch.tensor(val_loss)):
+            print(f"Warning: Non-finite validation loss detected at epoch {epoch + 1}. Stopping training.")
+            break
+
         val_losses.append(val_loss)
         train_losses.append(epoch_loss)
         if verbosity > 0:
