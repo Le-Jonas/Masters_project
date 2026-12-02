@@ -9,6 +9,29 @@ from pathlib import Path
 
 gev_multiplier = 100/3
 
+def _create_optimizer(
+    optimizer_class: type[torch.optim.Optimizer],
+    parameters: list[torch.nn.Parameter],
+    optimizer_kwargs: dict,
+) -> torch.optim.Optimizer | list[torch.optim.Optimizer]:
+    if optimizer_class is not torch.optim.Muon:
+        return optimizer_class(parameters, **optimizer_kwargs)
+
+    matrix_parameters = [parameter for parameter in parameters if parameter.ndim == 2]
+    other_parameters = [parameter for parameter in parameters if parameter.ndim != 2]
+    if not matrix_parameters:
+        raise ValueError("Muon requires at least one 2D parameter.")
+
+    optimizers = [torch.optim.Muon(matrix_parameters, **optimizer_kwargs)]
+    if other_parameters:
+        adamw_kwargs = {
+            key: optimizer_kwargs[key]
+            for key in ("lr", "weight_decay", "eps")
+            if key in optimizer_kwargs
+        }
+        optimizers.append(torch.optim.AdamW(other_parameters, **adamw_kwargs))
+    return optimizers
+
 def _move_to_device(values : tuple, device : torch.device) -> tuple:
     """
     Move a tuple of values to the specified device.
@@ -475,7 +498,7 @@ def _create_synthetic_background(
 
 def train_model(
         model : torch.nn.Module, 
-        optimizer : torch.optim.Optimizer, 
+        optimizer : torch.optim.Optimizer | list[torch.optim.Optimizer],
         loss_function : callable, 
         train_loader : torch.utils.data.DataLoader, 
         val_loader : torch.utils.data.DataLoader, 
@@ -512,7 +535,7 @@ def train_model(
 
     Arguments:
     - model (torch.nn.Module): The PyTorch model to train.
-    - optimizer (torch.optim.Optimizer): The optimizer to use for training.
+    - optimizer: An optimizer, or a list of optimizers for split parameter groups.
     - loss_function (callable): The loss function to use for training.
     - train_loader (torch.utils.data.DataLoader): The data loader for the training dataset.
     - val_loader (torch.utils.data.DataLoader): The data loader for the validation dataset.
@@ -594,11 +617,16 @@ def train_model(
         raise ValueError("norm_target must be provided when z_pid is True.")
 
     model.to(device)
+    optimizers = optimizer if isinstance(optimizer, list) else [optimizer]
+    if not optimizers:
+        raise ValueError("At least one optimizer is required.")
+
     if domain_adversary is not None:
         domain_adversary.to(device)
         optimizer_param_ids = {
             id(parameter)
-            for group in optimizer.param_groups
+            for current_optimizer in optimizers
+            for group in current_optimizer.param_groups
             for parameter in group["params"]
         }
         missing_parameters = [
@@ -607,17 +635,51 @@ def train_model(
             if id(parameter) not in optimizer_param_ids
         ]
         if missing_parameters:
-            optimizer.add_param_group({"params": missing_parameters})
+            muon_optimizer = next(
+                (
+                    current_optimizer
+                    for current_optimizer in optimizers
+                    if isinstance(current_optimizer, torch.optim.Muon)
+                ),
+                None,
+            )
+            if muon_optimizer is None:
+                optimizers[0].add_param_group({"params": missing_parameters})
+            else:
+                matrix_parameters = [
+                    parameter for parameter in missing_parameters if parameter.ndim == 2
+                ]
+                other_parameters = [
+                    parameter for parameter in missing_parameters if parameter.ndim != 2
+                ]
+                if matrix_parameters:
+                    muon_optimizer.add_param_group({"params": matrix_parameters})
+                if other_parameters:
+                    other_optimizer = next(
+                        (
+                            current_optimizer
+                            for current_optimizer in optimizers
+                            if current_optimizer is not muon_optimizer
+                        ),
+                        None,
+                    )
+                    if other_optimizer is None:
+                        raise ValueError(
+                            "Muon cannot optimize non-2D domain-adversary parameters; "
+                            "provide a separate optimizer for them."
+                        )
+                    other_optimizer.add_param_group({"params": other_parameters})
     if gradient_reversal is not None:
         gradient_reversal.to(device)
     if isinstance(loss_function, torch.nn.Module):
         loss_function.to(device)
     if isinstance(gradient_reversal, torch.nn.Module):
         gradient_reversal.to(device)
-    for state in optimizer.state.values():
-        for key, value in state.items():
-            if torch.is_tensor(value):
-                state[key] = value.to(device)
+    for current_optimizer in optimizers:
+        for state in current_optimizer.state.values():
+            for key, value in state.items():
+                if torch.is_tensor(value):
+                    state[key] = value.to(device)
     train_losses = []
     val_losses = []
     best_val_loss = float('inf')
@@ -657,7 +719,8 @@ def train_model(
                 targets = torch.cat((targets, torch.zeros_like(targets)), dim=0)
                 domain_targets = torch.cat((domain_targets, torch.ones_like(domain_targets)), dim=0)
 
-            optimizer.zero_grad()
+            for current_optimizer in optimizers:
+                current_optimizer.zero_grad()
             outputs = _call_with_inputs(model, inputs, eventwise_features)
             targets = targets.to(dtype=outputs.dtype)
 
@@ -699,7 +762,8 @@ def train_model(
                     domain_targets,
                 )
             loss.backward()
-            optimizer.step()
+            for current_optimizer in optimizers:
+                current_optimizer.step()
 
             batch_size = targets.size(0)
             running_loss += loss.item() * batch_size
@@ -1088,8 +1152,10 @@ def compressed_training_function(
     - nn_model (type): Model class instantiated for training.
     - model_kwargs (dict): Model constructor keyword arguments.
     - loss_function (torch.nn.Module): Task loss.
-    - optimizer_class (type): Optimizer class.
-    - optimizer_kwargs (dict): Optimizer constructor keyword arguments.
+    - optimizer_class (type): Optimizer class. Muon is combined with AdamW for
+      parameters that are not 2D.
+    - optimizer_kwargs (dict): Keyword arguments for the selected optimizer.
+      With Muon, ``lr``, ``weight_decay``, and ``eps`` are also used for AdamW.
 
     Keywords:
     - num_epochs (int): Training epochs. Default is 10.
@@ -1301,11 +1367,15 @@ def compressed_training_function(
             domain_count=1,
         )
         gradient_reversal = neural_models.GradientReversal(strength = gradient_reversal_strength)
-        optimizer = optimizer_class(list(model.parameters()) + list(domain_adversary.parameters()), **optimizer_kwargs)
     else:
         domain_adversary = None
         gradient_reversal = None
-        optimizer = optimizer_class(list(model.parameters()), **optimizer_kwargs)
+
+    parameters = list(model.parameters())
+    if domain_adversary is not None:
+        parameters.extend(domain_adversary.parameters())
+    optimizer = _create_optimizer(optimizer_class, parameters, optimizer_kwargs)
+
     print(f"Model parameters: {model_kwargs}")
     print(f"Optimizer parameters: {optimizer_kwargs}")
     train_losses, val_losses = train_model(model, 

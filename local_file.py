@@ -20,7 +20,8 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
     base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
     h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
 
-    valid_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
+    exclude_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"], "eventwise": ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}
+    valid_fields = {"egammas": ["pt", "eta", "phi", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
 
     epoch_callback = None
     if trial is not None:
@@ -68,12 +69,12 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 nn_model = nn_model,
                 model_kwargs = model_kwargs,
                 loss_function = loss_class,
-                optimizer_class = torch.optim.Adam,
+                optimizer_class = torch.optim.Muon,
                 optimizer_kwargs = optimizer_kwargs,
-                batch_size = 4096,
+                batch_size = 2048,
                 num_workers = 0,
                 exclude_features = ["truth"],
-                exclude_fields = valid_fields,
+                exclude_fields = exclude_fields,
                 y_field = field[0],
                 fallback_field = field[1],
                 valid_fields = valid_fields,
@@ -115,10 +116,10 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 loss_function = loss_class,
                 optimizer_class = torch.optim.Adam,
                 optimizer_kwargs = optimizer_kwargs,
-                batch_size = 4096,
+                batch_size = 2048,
                 num_workers = 0,
                 exclude_features = ["truth"],
-                exclude_fields = valid_fields,
+                exclude_fields = exclude_fields,
                 y_source = "egammas",
                 y_field = ["truthOrigin", "pt", "eta", "phi", "z0", "sig_z0"],
                 fallback_field = ["passid_Loose", "pt", "eta", "phi", "z0", "sig_z0"],
@@ -172,7 +173,8 @@ def _write(write_string):
     csv_path.mkdir(parents=True, exist_ok=True)
     subset_path = Path("./subset_library")
     subset_path.mkdir(parents=True, exist_ok=True)
-    valid_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
+    exclude_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"], "eventwise": ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}
+    valid_fields = {"egammas": ["pt", "eta", "phi", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
     model_configs = {"z" : [False, True], "pt" : [False, True], "logvar" : [False, True], "eta" : [False, False], "phi" : [False, False], "origin" : [False, False], "type" : [False, False], "isolation" : [False, False]}
     if write_string == "model_to_csv":
         data_loading.models_to_csv_files(
@@ -181,6 +183,7 @@ def _write(write_string):
             model_kwargs_dict,
             h5_files_egam[train_size_egam:],
             h5_files_data[train_size_data:],
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             batch_size = 2048,
             num_workers = 7,
@@ -199,6 +202,7 @@ def _write(write_string):
             model_kwargs_dict,
             h5_files_egam[train_size_egam:],
             h5_files_data[train_size_data:],
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             batch_size = 2048,
             num_workers = 7,
@@ -215,6 +219,7 @@ def _write(write_string):
             h5_files_egam[train_size_egam:],
             h5_files_data[train_size_data:],
             csv_path,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             batch_size = 2048,
             num_workers = 7,
@@ -225,16 +230,16 @@ def _write(write_string):
     if write_string == "data_to_subset":
         file_lists = [[h5_files_egam1, "sig"], [h5_files_egam7, "bkg"], [h5_files_data, "data"]]
         for list in file_lists:
-            y_field = ["truthType"]
-            fallback_field = ["passid_Loose"]
+            y_field = ["truthType", "passid_VeryLoose"]
+            fallback_field = ["passid_Medium", "passid_VeryLoose"]
             data_loading.save_data_subset(
                 list[0],
                 subset_path,
                 list[1],
                 valid_fields = valid_fields,
                 exclude_features = ["truth"],
-                exclude_fields = valid_fields,
-                sample_size = 50_000,
+                exclude_fields = exclude_fields,
+                sample_size = 10_000,
                 y_field = y_field,
                 fallback_field = fallback_field,
                 z_pair = False,
@@ -244,7 +249,7 @@ def _write(write_string):
         dataset = dataset_classes.H5EgammaDataset(
             h5_files_egam1[0],
             exclude_features = ["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
         )
         np.savetxt(subset_path / "field_names_egammas.csv", dataset.fields, delimiter=",", fmt="%s")
     print("Writing completed successfully.")
@@ -403,14 +408,15 @@ def _optimize(n_trials: int):
         global npy_lr_modify
         # Define the hyperparameter search space
         if True:
-            learning_rate = trial.suggest_float('learning_rate', 5e-6, 5e-4, log=True)
-            beta1 = trial.suggest_float('beta1', 0.25, 1.0)
-            beta2 = trial.suggest_float('beta2', 0.50, 1.0)
-            weight_decay = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
+            optimizer_kwargs_dict[variables[0]]["lr"] = trial.suggest_float('learning_rate', 5e-6, 5e-4, log=True)
+            optimizer_kwargs_dict[variables[0]]["momentum"] = trial.suggest_float('momentum', 0.80, 0.99, log=True)
+            optimizer_kwargs_dict[variables[0]]["weight_decay"] = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
+            optimizer_kwargs_dict[variables[0]]["ns_steps"] = trial.suggest_int('ns_steps', 1, 10)
+            nsa = trial.suggest_float('ns_coeff_1', 0.1, 10.0, log=True)
+            nsb = -trial.suggest_float('ns_coeff_2', 0.1, 10.0, log=True)
+            nsc = trial.suggest_float('ns_coeff_3', 0.1, 10.0, log=True)
+            optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (nsa, nsb, nsc)
 
-            optimizer_kwargs_dict[variables[0]]["lr"] = learning_rate
-            optimizer_kwargs_dict[variables[0]]["betas"] = (beta1, beta2)
-            optimizer_kwargs_dict[variables[0]]["weight_decay"] = weight_decay
 
             npy_lr_modify = True
 
@@ -467,7 +473,7 @@ def _optimize(n_trials: int):
 
     return 1
 
-def _test_optimization(optuna_res : str | Path):
+def _test_optimization(optuna_res : str):
     global npy_lr_modify
     
     if len(variables) != 1:
@@ -489,8 +495,10 @@ def _test_optimization(optuna_res : str | Path):
         #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [64] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
         #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [8]
         optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
-        optimizer_kwargs_dict[variables[0]]["betas"] = (params['beta1'], params['beta2'])
+        optimizer_kwargs_dict[variables[0]]["momentum"] = params['momentum']
         optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
+        optimizer_kwargs_dict[variables[0]]["ns_steps"] = params['ns_steps']
+        optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (params['ns_coeff_1'], -params['ns_coeff_2'], params['ns_coeff_3'])
         npy_lr_modify = True
 
         losses = []
@@ -513,16 +521,16 @@ if __name__ == "__main__":
     import optuna as opt
     import json
 
-    #system_string = "Desktop/Masters" #Laptop path
-    system_string = "Coding/Master" #Desktop path
+    system_string = "Desktop/Masters" #Laptop path
+    #system_string = "Coding/Master" #Desktop path
 
     npy_training = "./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = True
-    variables = ["origin"]
+    variables = ["type"]
 
     time_start = time.perf_counter()
-    _write("data_to_subset")
-    #_train(30, save_model=True)
+    #_write("data_to_subset")
+    _train(1, save_model=False)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)

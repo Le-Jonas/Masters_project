@@ -13,18 +13,22 @@ model_kwargs_dict = {"type" : {"particle_hidden_sizes": [1024, 64, 64, 32, 32], 
 }
 
 
-fields_dict = {"type" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"]}, 
-               "isolation" : {"egammas" : ["truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"]}, 
-               "pt" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"]}, 
-               "pt_logvar" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"]},
-               "eta" : {"egammas" : ["eta", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"]}, 
-               "phi" : {"egammas" : ["phi", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"]}, 
-               "origin" : {"egammas" : ["z0"]},
-               "origin-all" : {"egammas" : ["truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"]},
+
+
+
+fields_dict = {"type" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}, 
+               "isolation" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}, 
+               "pt" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}, 
+               "pt_logvar" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]},
+               "eta" : {"egammas" : ["eta", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}, 
+               "phi" : {"egammas" : ["phi", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}, 
+               "origin" : {"egammas" : ["pt", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]},
+               "origin-all" : {"egammas" : ["truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "eventwise" : ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]},
                "z" : {"egammas" : ["z0"]},
 }
 
-optimizer_kwargs_dict = {"type" : {"lr" : 5e-5, "betas" : (0.65, 0.65), "eps" : 1e-07, "weight_decay" : 5e-4},
+optimizer_kwargs_dict = {#"type" : {"lr" : 5e-5, "betas" : (0.65, 0.65), "eps" : 1e-07, "weight_decay" : 5e-4},
+                         "type" : {"lr" : 5e-5, "momentum" : 0.90, "eps" : 1e-07, "weight_decay" : 1e-4, "ns_steps" : 5, "ns_coefficients" : (3.444, -4.777, 2.000)},
                          "isolation" : {"lr" : 2e-4, "betas" : (0.90, 0.75), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "pt" : {"lr" : 1e-4, "betas" : (0.85, 0.80), "eps" : 1e-07, "weight_decay" : 1e-7},
                          "pt_logvar" : {"lr" : 3e-3, "betas" : (0.50, 0.70), "eps" : 1e-07, "weight_decay" : 1e-7},

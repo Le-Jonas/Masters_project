@@ -730,6 +730,7 @@ def models_to_csv_files(models_path : Path | str,
                         batch_size : int = 4096, 
                         means : tuple | None = None, 
                         stds : tuple | None = None, 
+                        exclude_fields : dict[str, list[str]] | None = None,
                         valid_fields : dict[str, bool] | None = None, 
                         mixture_ratio : float | None = 0.66, 
                         mix_seed : int = 42, 
@@ -758,6 +759,8 @@ def models_to_csv_files(models_path : Path | str,
     - batch_size (int): Samples per inference batch. Default is 4096.
     - means, stds (tuple or None): Input normalization values; loaded from
       ``means_path`` when absent.
+    - exclude_fields (dict or None): Feature fields used for filtering and
+      exclusion.
     - valid_fields (dict or None): Feature fields used for filtering and
       exclusion.
     - mixture_ratio (float or None): Main-file fraction for mixed sampling.
@@ -819,7 +822,7 @@ def models_to_csv_files(models_path : Path | str,
         mc_dataset = _class_.H5EgammaDataset(
             files=h5_egam_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "truth",
             y_field = ["eta", "phi"],
@@ -827,7 +830,7 @@ def models_to_csv_files(models_path : Path | str,
         data_dataset = _class_.H5EgammaDataset(
             files=h5_data_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "egammas",
             y_field = ["eta", "phi"],
@@ -836,7 +839,7 @@ def models_to_csv_files(models_path : Path | str,
         pair_mc_dataset = _class_.ZPairDataset(
             files=h5_egam_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "egammas",
             y_field = None
@@ -844,7 +847,7 @@ def models_to_csv_files(models_path : Path | str,
         pair_data_dataset = _class_.ZPairDataset(
             files=h5_data_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "egammas",
             y_field = None
@@ -857,7 +860,7 @@ def models_to_csv_files(models_path : Path | str,
         mc_dataset = _class_.ZPairDataset(
             files=h5_egam_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "egammas",
             y_field = ["z0", "sig_z0"],
@@ -866,7 +869,7 @@ def models_to_csv_files(models_path : Path | str,
         data_dataset = _class_.ZPairDataset(
             files=h5_data_files,
             exclude_features=["truth"],
-            exclude_fields = valid_fields,
+            exclude_fields = exclude_fields,
             valid_fields = valid_fields,
             y_source = "egammas",
             y_field = ["z0", "sig_z0"],
@@ -1123,6 +1126,7 @@ def datasets_to_csv_files(
     h5_mc_files: list[Path] | list[str],
     h5_data_files: list[Path] | list[str],
     csv_path: Path | str,
+    exclude_fields: dict[str, bool] | None = None,
     valid_fields: dict[str, bool] | None = None,
     batch_size: int = 4096,
     max_rows: int | None = None,
@@ -1141,6 +1145,8 @@ def datasets_to_csv_files(
     Keywords:
     - valid_fields (dict or None): Fields required to be finite and excluded
       from feature inputs. Default is None.
+    - exclude_fields (dict or None): Fields to be excluded from the dataset.
+      Default is None.
     - batch_size (int): Base batch size; target-only loaders use four times
       this size. Default is 4096.
     - max_rows (int or None): Maximum rows written to each output file.
@@ -1155,7 +1161,7 @@ def datasets_to_csv_files(
     mc_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
-        exclude_fields=valid_fields,
+        exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="truth",
         y_field=["pt", "eta", "phi"],
@@ -1163,7 +1169,7 @@ def datasets_to_csv_files(
     mc_type_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
-        exclude_fields=valid_fields,
+        exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
         y_field=["truthType", "passid_Loose", "passiso_Loose_VarRad", "pt", "eta", "phi"],
@@ -1171,7 +1177,7 @@ def datasets_to_csv_files(
     data_dataset = _class_.H5EgammaDataset(
         files=h5_data_files,
         exclude_features=["truth", "cells", "tracks"],
-        exclude_fields=valid_fields,
+        exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
         y_field=["pt", "eta", "phi", "passid_Loose", "passiso_Loose_VarRad"],
@@ -1228,7 +1234,7 @@ def datasets_to_csv_files(
     mc_pair_dataset = _class_.ZPairDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
-        exclude_fields=valid_fields,
+        exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
         y_field=["truthOrigin"],
@@ -1236,7 +1242,7 @@ def datasets_to_csv_files(
     data_pair_dataset = _class_.ZPairDataset(
         files=h5_data_files,
         exclude_features=["truth", "cells", "tracks"],
-        exclude_fields=valid_fields,
+        exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
         y_field=["passid_Loose"],

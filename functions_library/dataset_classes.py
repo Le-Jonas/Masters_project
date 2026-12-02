@@ -1532,7 +1532,7 @@ class NPYDataset(Dataset):
         library_path: str | Path,
         data_type: str,
         target_column: list[str] | None = None,
-        event_length: int = 6,
+        event_length: int = 2,
         dataset_type: str = "all",
         validation_split: int = 0.25,
         source: str = "all",
