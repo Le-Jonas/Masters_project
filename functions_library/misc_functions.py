@@ -87,6 +87,33 @@ def compute_z_mass(pt1 : float | np.ndarray[np.float64], eta1 : float | np.ndarr
     z_mass = np.sqrt(np.abs((e1 + e2)**2 - (px1 + px2)**2 - (py1 + py2)**2 - (pz1 + pz2)**2))
     return z_mass
 
+def compute_z_mass_on_device(pt1 : float | torch.Tensor, eta1 : float | torch.Tensor, phi1 : float | torch.Tensor, pt2 : float | torch.Tensor, eta2 : float | torch.Tensor, phi2 : float | torch.Tensor, e1 : float | torch.Tensor | None = None, e2 : float | torch.Tensor | None = None) -> float | torch.Tensor:
+    """
+    Compute the invariant mass of a particle pair from its kinematics.
+
+    Arguments:
+    - pt1, eta1, phi1: Transverse momentum, pseudorapidity, and azimuthal
+      angle for the first particle; each may be a scalar or array.
+    - pt2, eta2, phi2: Corresponding values for the second particle.
+    - e1, e2: Optional particle energies. If either is None, both energies are
+      estimated as ``pt * cosh(eta)``.
+
+    Returns:
+    - float or torch.Tensor: Invariant mass value(s) for the particle pair(s).
+    """
+    if e1 is None or e2 is None:
+        e1 = pt1 * torch.cosh(eta1)
+        e2 = pt2 * torch.cosh(eta2)
+
+    px1 = pt1 * torch.cos(phi1)
+    py1 = pt1 * torch.sin(phi1)
+    pz1 = pt1 * torch.sinh(eta1)
+    px2 = pt2 * torch.cos(phi2)
+    py2 = pt2 * torch.sin(phi2)
+    pz2 = pt2 * torch.sinh(eta2)
+    z_mass = torch.sqrt(torch.abs((e1 + e2)**2 - (px1 + px2)**2 - (py1 + py2)**2 - (pz1 + pz2)**2))
+    return z_mass
+
 def compute_z_mass_with_error(p1_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p1_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute pair invariant masses and propagate their input uncertainties.

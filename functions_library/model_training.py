@@ -364,7 +364,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         pt_eta_phi = targets[:, :, 1:4]
         targets = targets[:, :, 0]
 
-        z_masses = misc_functions.compute_z_mass(pt_eta_phi[:, 0, 0], pt_eta_phi[:, 0, 1], pt_eta_phi[:, 0, 2], pt_eta_phi[:, 1, 0], pt_eta_phi[:, 1, 1], pt_eta_phi[:, 1, 2])
+        z_masses = misc_functions.compute_z_mass_on_device(pt_eta_phi[:, 0, 0], pt_eta_phi[:, 0, 1], pt_eta_phi[:, 0, 2], pt_eta_phi[:, 1, 0], pt_eta_phi[:, 1, 1], pt_eta_phi[:, 1, 2])
         z_mass_mask = abs(z_masses/1000.0 - 91.2) < 10.0
         z_mass_mask = z_mass_mask.to(dtype=torch.float32)
         targets[domain_targets == 1, 0], targets[domain_targets == 1, 1] = z_mass_mask[domain_targets == 1], z_mass_mask[domain_targets == 1]
@@ -394,7 +394,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         targets = targets[:, :, 0]
         targets = _prepare_binary_targets(targets, domain_targets, binary_value, domain = domain)
 
-        z_masses = misc_functions.compute_z_mass(pt_eta_phi[:, 0, 0], pt_eta_phi[:, 0, 1], pt_eta_phi[:, 0, 2], pt_eta_phi[:, 1, 0], pt_eta_phi[:, 1, 1], pt_eta_phi[:, 1, 2])
+        z_masses = misc_functions.compute_z_mass_on_device(pt_eta_phi[:, 0, 0], pt_eta_phi[:, 0, 1], pt_eta_phi[:, 0, 2], pt_eta_phi[:, 1, 0], pt_eta_phi[:, 1, 1], pt_eta_phi[:, 1, 2])
         z_mass_mask = (abs(z_masses/1000.0 - 91.2) < 50.0) | (abs(z_masses/1000.0 - 91.2) > 10.0) | (domain_targets == 0)
 
         inputs = inputs[0][z_mass_mask], inputs[1][z_mass_mask]
@@ -1161,7 +1161,8 @@ def compressed_training_function(
     verbosity : int = 1,
     epoch_callback : Callable[[int, float], None] | None = None,
     early_stopping : int | None = None,
-    muon_skip_particle_input_projection: bool = True,
+    muon_skip_particle_input_projection: bool = False,
+    create_synthetic_background : bool = False,
 ) -> tuple[torch.nn.Module, list, list]:
     """
     Create datasets, loaders, models, and optimizer, then train the model.
@@ -1226,6 +1227,8 @@ def compressed_training_function(
       Default is None (no early stopping).
     - muon_skip_particle_input_projection (bool): Keep the first particle
       input projection weight(s) on AdamW instead of Muon. Default is True.
+    - create_synthetic_background (bool): When True, create synthetic background
+      samples by shuffling the lepton 2 particle features across the batch.
     Returns:
     - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
       The loss lists contain one average value per epoch.
@@ -1446,5 +1449,6 @@ def compressed_training_function(
                                            verbosity = verbosity,
                                            epoch_callback = epoch_callback,
                                            early_stopping = early_stopping,
+                                           synthetic_background = create_synthetic_background
                                            )
     return model, train_losses, val_losses, means, stds, norm_target
