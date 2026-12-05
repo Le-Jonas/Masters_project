@@ -830,6 +830,7 @@ def train_model(
             z_pid=z_pid,
             verbosity=verbosity,
             gev_target=gev_target,
+            synthetic_background=synthetic_background,
         )
 
         if not torch.isfinite(torch.tensor(val_loss)):
@@ -896,6 +897,7 @@ def validate_model(
         mask_model : torch.nn.Module | None = None,
         variance_target : torch.nn.Module | None = None,
         z_pid : tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
+        synthetic_background : bool = False,
         verbosity : int = 1
         ) -> float:
     """
@@ -972,6 +974,13 @@ def validate_model(
             inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, mask_model = mask_model, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches))
             if skip_batch:
                 continue
+
+            if synthetic_background:
+                synthetic_inputs = _create_synthetic_background(inputs)
+                inputs = torch.cat((inputs[0], synthetic_inputs[0]), dim=0), torch.cat((inputs[1], synthetic_inputs[1]), dim=0)
+                eventwise_features = torch.cat((eventwise_features, eventwise_features), dim=0)
+                targets = torch.cat((targets, torch.zeros_like(targets)), dim=0)
+                domain_targets = torch.cat((domain_targets, torch.ones_like(domain_targets)), dim=0)
             
             outputs = _call_with_inputs(model, inputs, eventwise_features)
             targets = targets.to(dtype=outputs.dtype)

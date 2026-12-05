@@ -7,7 +7,7 @@ model_kwargs_dict = {"type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "
                      "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
                      "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
                      "phi" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
-                     "origin" : {"particle_hidden_sizes": [64, 64, 32, 32], "event_hidden_sizes" : [64, 64, 16], "consolidation_hidden_sizes" : [32, 32, 8], "output_size" : 1},
+                     "origin" : {"particle_hidden_sizes": [512, 512, 256, 256, 128], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [128, 32], "output_size" : 1},
                      "origin-all" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
                      "z" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1}
 }
@@ -38,7 +38,7 @@ optimizer_kwargs_dict = {#"type" : {"lr" : 5e-5, "betas" : (0.65, 0.65), "eps" :
                          "eta" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "phi" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          #"origin" : {"lr" : 1e-4, "betas" : (0.60, 0.70), "eps" : 1e-07, "weight_decay" : 1e-6},
-                         "origin" : {"lr" : 5e-4, "momentum" : 0.96, "eps" : 1e-07, "weight_decay" : 2e-7, "ns_steps" : 4},
+                         "origin" : {"lr" : 5e-5, "momentum" : 0.97, "eps" : 1e-07, "weight_decay" : 3e-4, "ns_steps" : 9},
                          "origin-all" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
                          "z" : {"lr" : 1e-4, "betas" : (0.9, 0.999), "eps" : 1e-07, "weight_decay" : 1e-4},
 }

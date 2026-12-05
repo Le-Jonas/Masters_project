@@ -121,7 +121,7 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 nn_model = nn_model,
                 model_kwargs = model_kwargs,
                 loss_function = loss_class,
-                optimizer_class = torch.optim.Adam,
+                optimizer_class = torch.optim.Muon,
                 optimizer_kwargs = optimizer_kwargs,
                 batch_size = 2048,
                 num_workers = 0,
@@ -426,7 +426,7 @@ def _optimize(n_trials: int):
     def objective(trial):
         global npy_lr_modify
         # Define the hyperparameter search space
-        if False:
+        if True:
             optimizer_kwargs_dict[variables[0]]["lr"] = trial.suggest_float('learning_rate', 5e-5, 5e-3, log=True)
             optimizer_kwargs_dict[variables[0]]["momentum"] = trial.suggest_float('momentum', 0.90, 0.99, log=True)
             optimizer_kwargs_dict[variables[0]]["weight_decay"] = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
@@ -439,8 +439,8 @@ def _optimize(n_trials: int):
 
             npy_lr_modify = True
 
-        if True:
-            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 16, 128, step=16)
+        if False:
+            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 16, 512, step=16)
             event_hidden_sizes = trial.suggest_int('event_hidden_sizes', 8, 64, step=8)
             consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 8, min(256, particle_hidden_sizes//2), step=8)
             particle_hidden_length = trial.suggest_int('particle_hidden_length', 1, 5)
@@ -510,19 +510,19 @@ def _test_optimization(optuna_res : str):
 
     for trial in top_results:
         params = trial["params"]
-        model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [params['particle_hidden_sizes'] * 2] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
-        model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [params['event_hidden_sizes'] * 2] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
-        model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [params['consolidation_hidden_sizes'] // 4]
-        #optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
-        #optimizer_kwargs_dict[variables[0]]["momentum"] = params['momentum']
-        #optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
-        #optimizer_kwargs_dict[variables[0]]["ns_steps"] = params['ns_steps']
+        #model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [params['particle_hidden_sizes'] * 2] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
+        #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [params['event_hidden_sizes'] * 2] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
+        #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [params['consolidation_hidden_sizes'] // 4]
+        optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
+        optimizer_kwargs_dict[variables[0]]["momentum"] = params['momentum']
+        optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
+        optimizer_kwargs_dict[variables[0]]["ns_steps"] = params['ns_steps']
         #optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (params['ns_coeff_1'], -params['ns_coeff_2'], params['ns_coeff_3'])
-        #npy_lr_modify = True
+        npy_lr_modify = True
 
         losses = []
         for _ in range(3):
-            loss = _train(10, save_model=False)
+            loss = _train(20, save_model=False)
             losses.append(loss)
         avg_loss = sum(losses) / len(losses)
         min_loss = min(losses)
