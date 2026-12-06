@@ -446,10 +446,10 @@ def create_pseudo_roc_curve(
 
 
 def get_std_plot(
-    predictions : ArrayLike,
-    std_predictions : ArrayLike,
-    truth_origin : ArrayLike,
-    bins : int | list[float] = np.arange(-54.95, 135.05, 0.1),
+    predictions : ArrayLike | str | Path,
+    std_predictions : ArrayLike | str | Path,
+    truth_origin : ArrayLike | str | Path,
+    bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
     plotting_path : str | Path | None = None,
     std_bins : int = 4
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -474,6 +474,13 @@ def get_std_plot(
       contains a fitted Breit-Wigner width and its error; each row of
       ``binned_stds`` contains the uncertainty-quantile midpoint and half-span.
     """
+    if isinstance(predictions, (str, Path)):
+        predictions = np.loadtxt(predictions, delimiter=',', dtype=float)
+    if isinstance(std_predictions, (str, Path)):
+        std_predictions = np.loadtxt(std_predictions, delimiter=',', dtype=float)
+    if isinstance(truth_origin, (str, Path)):
+        truth_origin = np.loadtxt(truth_origin, delimiter=',', dtype=float) > 0.5
+
     predictions = predictions[truth_origin]
     std_predictions = std_predictions[truth_origin]
 

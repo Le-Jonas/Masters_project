@@ -796,7 +796,7 @@ def models_to_csv_files(models_path : Path | str,
                         y_source = "tracks",
                         y_field = None,
                     )
-        means, stds = load_means_stds(means_path, "egammas", exclude_features=["truth"], exclude_fields=valid_fields, dataset=means_dataset)
+        means, stds = load_means_stds(means_path, "egammas", exclude_features=["truth"], exclude_fields=exclude_fields, dataset=means_dataset)
         #means, stds = _misc_.compute_mean_std(means_dataset, sample_size = 300_000, batch_size=batch_size, num_workers=num_workers, pin_memory=pin_memory)
         means_dataset.close()
 
@@ -908,7 +908,7 @@ def models_to_csv_files(models_path : Path | str,
         if name_parts[-1] != "logvar":
             model_kwargs = model_kwargs_dict[name_parts[-1]]
         else:
-            model_kwargs = model_kwargs_dict[name_parts[-2]]
+            model_kwargs = model_kwargs_dict[name_parts[-2] + "_logvar"]
 
         print(f"Processing model: {model_str.name}")
         if model_type == "egamma":
@@ -927,10 +927,7 @@ def models_to_csv_files(models_path : Path | str,
             model = _neural_.ParticlePairNetwork(
                 target_size + 2,
                 event_size,
-                particle_hidden_sizes=[64, 64, 16, 16, 8],
-                event_hidden_sizes=[16, 8],
-                consolidation_hidden_sizes=[16, 8],
-                output_size=1,
+                **model_kwargs,
             )
         model.load_state_dict(torch.load(model_str, map_location=torch.device("cpu")))
         model.eval()
