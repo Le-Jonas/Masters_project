@@ -15,10 +15,12 @@ def _find_h5_files(base_string: str ) -> tuple:
 def _train(n_epoch: int, save_model: bool = True, trial=None):
     global npy_lr_modify
     # Choose two folders from the same particle type and simulation category.
-    base_string = f"/groups/hep/wrt770/Master_Project/git_shared/Masters_project"
+    base_string = f"/groups/hep/morancho/ATLAS_Open_Data/Zee_Analysis/h5/"
     h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
+    h5_files_data = h5_files_data[:20]
 
-    valid_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
+    exclude_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"], "eventwise": ["firstEgammaIndex", "eventNumber", "runNumber", "mcEventWeight"]}
+    valid_fields = {"egammas": ["pt", "eta", "phi", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
 
     epoch_callback = None
     #if trial is not None:
@@ -53,7 +55,7 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 optimizer_kwargs["lr"] *= 100
                 npy_lr_modify = False
 
-    
+
         variable_name = "pair_" + variable if variable in ["z", "origin", "origin-all"] else variable
         periodic_save_interval = 4 if save_model else None
         periodic_save_path = f"../Masters_project/models_library/model_{variable_name}.pth" if save_model else None
@@ -66,12 +68,12 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 nn_model = nn_model,
                 model_kwargs = model_kwargs,
                 loss_function = loss_class,
-                optimizer_class = torch.optim.Adam,
+                optimizer_class = torch.optim.Muon,
                 optimizer_kwargs = optimizer_kwargs,
-                batch_size = 2048,
+                batch_size = 4096,
                 num_workers = 7,
                 exclude_features = ["truth"],
-                exclude_fields = valid_fields,
+                exclude_fields = exclude_fields,
                 y_field = field[0],
                 fallback_field = field[1],
                 valid_fields = valid_fields,
@@ -79,7 +81,7 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 z_target = z_target,
                 norm_target = norm_target,
                 gev_target = gev_target,
-                pin_memory = False,
+                pin_memory = True,
                 num_epochs = n_epoch,
                 #domain_adversary = True,
                 #domain_loss_function = torch.nn.BCEWithLogitsLoss(),
@@ -93,10 +95,10 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 means_library_path = f"../Masters_project/means_library",
                 use_mask = use_mask,
                 npy_training = npy_training,
-                verbosity = 1,
+                verbosity = 0,
                 variance_target = variance_target,
-                prefetch_factor = None,
-                persistent_workers = False,
+                prefetch_factor = 2,
+                persistent_workers = True,
                 epoch_callback = epoch_callback,
             )
             if save_model:
@@ -111,12 +113,12 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 nn_model = nn_model,
                 model_kwargs = model_kwargs,
                 loss_function = loss_class,
-                optimizer_class = torch.optim.Adam,
+                optimizer_class = torch.optim.Muon,
                 optimizer_kwargs = optimizer_kwargs,
                 batch_size = 2048,
-                num_workers = 6,
+                num_workers = 7,
                 exclude_features = ["truth"],
-                exclude_fields = valid_fields,
+                exclude_fields = exclude_fields,
                 y_source = "egammas",
                 y_field = ["truthOrigin", "pt", "eta", "phi", "z0", "sig_z0"],
                 fallback_field = ["passid_Loose", "pt", "eta", "phi", "z0", "sig_z0"],
@@ -124,7 +126,7 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 binary_target = binary_target,
                 z_target = z_target,
                 norm_target = norm_target,
-                pin_memory = False,
+                pin_memory = True,
                 num_epochs = n_epoch,
                 #domain_adversary = True,
                 #domain_loss_function = torch.nn.BCEWithLogitsLoss(),
@@ -137,7 +139,9 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 means_library_path = f"../Masters_project/means_library",
                 z_pid = (True, f"../Masters_project/models_library/model_type.pth", f"../Masters_project/models_library/model_isolation.pth"),
                 epoch_callback = epoch_callback,
-            )            
+                create_synthetic_background = True,
+                verbosity = 0,
+            )
 
             if save_model:
                 torch.save(model.state_dict(), f"../Masters_project/models_library/model_{variable_name}.pth")
@@ -215,7 +219,7 @@ def _write(write_string: str):
             pin_memory = False,
             max_rows = 1_000_000,
             )
-    
+
     if write_string == "data_to_subset":
         file_lists = [[h5_files_egam1, "sig"], [h5_files_egam7, "bkg"], [h5_files_data, "data"]]
         for list in file_lists:
@@ -248,7 +252,7 @@ def _plot():
     N_pred_true, N_cut_true, N_pred_fit_mc, N_cut_fit_mc, N_pred_fit_data, N_cut_fit_data = misc_functions.create_pseudo_roc_curve(
         predictions_paths, atlas_mass_paths, atlas_origin_paths, origin_truth_path, z_mass_truth_path, plotting_path, 
         save_namespace=save_namespace, bins = np.arange(54.75, 125.25, 0.5), n_total = 100)
-    
+
     #print(f"N_tp and N_fp for the cut threshold: {N_cut_true}, {N_cut_fit_mc}, {N_cut_fit_data}")
     #print(f"N_tp and N_fp for the pseudo-roc curve: {N_pred_true}, {N_pred_fit_mc}, {N_pred_fit_data}")
 
@@ -386,13 +390,12 @@ if __name__ == "__main__":
     import time
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
-    variables = ["type"]
+    variables = ["type", "pt", "pt_logvar", "isolation", "origin"]
 
     time_start = time.perf_counter()
-    _train(20, save_model=True)
+    _train(25, save_model=True)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)
     time_end = time.perf_counter()
     print(f"Total execution time: {time_end - time_start:.2f} seconds")
-    
