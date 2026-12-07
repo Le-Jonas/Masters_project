@@ -294,7 +294,7 @@ def _plot(write_string : str):
         predictions_std_paths = [f"{csv_string}/z_logvar_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
         z_mass_paths = [f"{csv_string}/z_pair_truth_mc.csv", f"{csv_string}/z_pair_atlas_data.csv"]
         origin_path = [f"{csv_string}/origin_pair_truth_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
-        save_namespace = ["std_plot_mc", "std_plot_data"]
+        save_namespace = ["std_plot_mc.png", "std_plot_data.png"]
         plotting_path = f"{base_string}/plots/{date.today()}/"
 
         for i in range(2):
@@ -554,8 +554,8 @@ if __name__ == "__main__":
     import optuna as opt
     import json
 
-    system_string = "Desktop/Masters" #Laptop path
-    #system_string = "Coding/Master" #Desktop path
+    #system_string = "Desktop/Masters" #Laptop path
+    system_string = "Coding/Master" #Desktop path
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True

@@ -545,7 +545,7 @@ def get_std_plot(
     binned_stds = np.array(binned_stds)
 
     if plotting_path is not None:
-        std_plot_path = Path(plotting_path) / "std_fit_results.png"
+        std_plot_path = Path(plotting_path)
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.plot(observed_stds, binned_stds*1.18, '.')#, yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
         ax.plot([0, 11], [0, 11], 'k--', label='y=x')

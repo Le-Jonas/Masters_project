@@ -164,6 +164,7 @@ def compute_z_mass_with_error(p1_data : tuple[np.ndarray, ...], p1_error : tuple
     z2 = pt2 * np.sinh(eta2)
 
     z_mass = np.sqrt(np.abs((e1 + e2)**2 - (x1 + x2)**2 - (y1 + y2)**2 - (z1 + z2)**2))
+    z_mass = np.maximum(z_mass, 1e-2)  # Avoid division by zero in error propagation
 
     px_sum = x1 + x2
     py_sum = y1 + y2
