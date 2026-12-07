@@ -152,6 +152,7 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 npy_training = npy_training,
                 create_synthetic_background = synthetic_background,
                 muon_skip_particle_input_projection = False,
+                verbosity = 1,
             )            
 
             if save_model:
@@ -285,6 +286,18 @@ def _plot(write_string : str):
         N_pred_true, N_cut_true, N_pred_fit_mc, N_cut_fit_mc, N_pred_fit_data, N_cut_fit_data = plotting_funcs.create_pseudo_roc_curve(
             predictions_paths, atlas_mass_paths, atlas_origin_paths, origin_truth_path, z_mass_truth_path, plotting_path, 
             save_namespace=save_namespace, bins = np.arange(54.75, 125.25, 0.5), n_total = 200, mc_signal_limit = 15_000)
+
+    if write_string == "std_plot":
+        base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
+        csv_string = f"{base_string}/csv_library"
+        predictions_paths = [f"{csv_string}/z_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
+        predictions_std_paths = [f"{csv_string}/z_logvar_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
+        origin_path = [f"{csv_string}/origin_pair_truth_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
+        save_namespace = ["std_plot_mc", "std_plot_data"]
+        plotting_path = f"{base_string}/plots/{date.today()}/"
+
+        for i in range(2):
+            plotting_funcs.get_std_plot(predictions_paths[i], predictions_std_paths[i], origin_path[i], plotting_path = plotting_path + save_namespace[i])
     
     #print(f"N_tp and N_fp for the cut threshold: {N_cut_true}, {N_cut_fit_mc}, {N_cut_fit_data}")
     #print(f"N_tp and N_fp for the pseudo-roc curve: {N_pred_true}, {N_pred_fit_mc}, {N_pred_fit_data}")
@@ -543,17 +556,17 @@ if __name__ == "__main__":
     #system_string = "Desktop/Masters" #Laptop path
     system_string = "Coding/Master" #Desktop path
 
-    npy_training = "./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
-    npy_lr_modify = True
-    variables = ["origin"]
+    npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
+    npy_lr_modify = False#True
+    variables = ["logvar"]
 
     time_start = time.perf_counter()
-    #_write("data_to_subset")
-    #_train(30, save_model=True)
-    #_plot("pseudo_roc_plot")
+    #_write("model_to_csv")
+    #_train(10, save_model=True)
+    _plot("std_plot")
     #_test(100)
-    _optimize(30)
-    _test_optimization("./optuna_results")
+    #_optimize(30)
+    #_test_optimization("./optuna_results")
     time_end = time.perf_counter()
     print(f"Total execution time: {time_end - time_start:.2f} seconds")
 
