@@ -590,3 +590,64 @@ def KDE_2D(mesh, h, func, data):
     dist = np.sqrt((mesh[0][:, :, None] - data[0])**2 + (mesh[1][:, :, None] - data[1])**2)
     normal = func(dist, h)
     return np.sum(normal, axis=2)/len(data[0])
+
+def width_at_half_max(x : ArrayLike, bins : int | ArrayLike = 100, n_bootstrap : int = 250, rng = None, save_path : str | None = None) -> float:
+    """
+    Calculate the full width at half maximum (FWHM) of a distribution.
+
+    Arguments:
+        x: The x-coordinates of the distribution.
+        bins: The number of bins to use for the histogram.
+
+    Returns:
+        The FWHM value.
+    """
+    def calculate_fwhm(x, bins, save_path : str | None = None):
+        counts, bin_edges = np.histogram(x, bins=bins)
+        bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+        indices = np.flatnonzero(counts >= np.max(counts) / 2)
+        if len(indices) < 2:
+            return 0.0
+
+        
+
+        if save_path is not None:
+            bin_widths = np.diff(bin_edges)
+            y_err = np.sqrt(counts)
+
+            fig, ax = plt.subplots(figsize=(12, 9))
+            ax.errorbar(
+                bin_edges[:-1] + bin_widths / 2,
+                counts,
+                yerr=y_err,
+                fmt="o",
+                color="black",
+                label="Data"
+            )
+            ax.axvline(
+                bin_centers[indices[0]],
+                color="red",
+                linestyle="--",
+                label="FWHM Left Edge"
+            )
+            ax.axvline(
+                bin_centers[indices[-1]],
+                color="red",
+                linestyle="--",
+                label="FWHM Right Edge"
+            )
+            ax.set_xlabel("Z Mass [GeV (or MeV)]")
+            ax.set_ylabel("Count")
+
+            _plotting_.save_plot(save_path, fig)
+            plt.close()
+
+        return bin_centers[indices[-1]] - bin_centers[indices[0]]
+
+    fwhm = calculate_fwhm(x, bins, save_path=save_path)
+    generator = np.random.default_rng(rng)
+    bootstrap_fwhms = [calculate_fwhm(generator.choice(x, size=len(x), replace=True), bins) for _ in range(n_bootstrap)]
+    low, high = np.quantile(bootstrap_fwhms, [0.136, 0.864])
+    return fwhm, (float(low), float(high))
+
+    

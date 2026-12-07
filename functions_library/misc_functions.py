@@ -114,7 +114,7 @@ def compute_z_mass_on_device(pt1 : float | torch.Tensor, eta1 : float | torch.Te
     z_mass = torch.sqrt(torch.abs((e1 + e2)**2 - (px1 + px2)**2 - (py1 + py2)**2 - (pz1 + pz2)**2))
     return z_mass
 
-def compute_z_mass_with_error(p1_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p1_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_data : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], p2_error : tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+def compute_z_mass_with_error(p1_data : tuple[np.ndarray, ...], p1_error : tuple[np.ndarray, ...], p2_data : tuple[np.ndarray, ...], p2_error : tuple[np.ndarray, ...]) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute pair invariant masses and propagate their input uncertainties.
 
@@ -129,23 +129,32 @@ def compute_z_mass_with_error(p1_data : tuple[np.ndarray, np.ndarray, np.ndarray
     - tuple: ``(z_mass, z_mass_error)`` arrays containing the invariant masses
       and propagated uncertainties.
     """
-    try:
-        pt1, eta1, phi1, e1 = p1_data
-        pt2, eta2, phi2, e2 = p2_data
-        pt1_err, eta1_err, phi1_err, e1_err = p1_error
-        pt2_err, eta2_err, phi2_err, e2_err = p2_error
-    except ValueError:
-        pt1, eta1, phi1 = p1_data
-        pt2, eta2, phi2 = p2_data
-        pt1_err, eta1_err, phi1_err = p1_error
-        pt2_err, eta2_err, phi2_err = p2_error
-        e1, e2 = None, None
+    if len(p1_data) not in (3, 4) or len(p2_data) != len(p1_data):
+        raise ValueError("Particle data must both contain (pt, eta, phi) or (pt, eta, phi, energy).")
+    if len(p1_error) != len(p1_data) or len(p2_error) != len(p2_data):
+        raise ValueError("Each particle's errors must match the number of its data fields.")
 
-    if e1 is None or e2 is None:
+    pt1, eta1, phi1 = p1_data[:3]
+    pt2, eta2, phi2 = p2_data[:3]
+    pt1_err, eta1_err, phi1_err = p1_error[:3]
+    pt2_err, eta2_err, phi2_err = p2_error[:3]
+
+    has_supplied_energies = (
+        len(p1_data) == 4 and p1_data[3] is not None and p2_data[3] is not None
+    )
+    if has_supplied_energies:
+        e1, e2 = p1_data[3], p2_data[3]
+        e1_err, e2_err = p1_error[3], p2_error[3]
+        de1_dpt1 = de2_dpt2 = 0
+        de1_deta1 = de2_deta2 = 0
+    else:
         e1 = pt1 * np.cosh(eta1)
         e2 = pt2 * np.cosh(eta2)
-        e1_err = np.sqrt((np.cosh(eta1) * pt1_err)**2 + (pt1 * np.sinh(eta1) * eta1_err)**2)
-        e2_err = np.sqrt((np.cosh(eta2) * pt2_err)**2 + (pt2 * np.sinh(eta2) * eta2_err)**2)
+        e1_err = e2_err = 0
+        de1_dpt1 = np.cosh(eta1)
+        de2_dpt2 = np.cosh(eta2)
+        de1_deta1 = pt1 * np.sinh(eta1)
+        de2_deta2 = pt2 * np.sinh(eta2)
 
     x1 = pt1 * np.cos(phi1)
     y1 = pt1 * np.sin(phi1)
@@ -156,44 +165,34 @@ def compute_z_mass_with_error(p1_data : tuple[np.ndarray, np.ndarray, np.ndarray
 
     z_mass = np.sqrt(np.abs((e1 + e2)**2 - (x1 + x2)**2 - (y1 + y2)**2 - (z1 + z2)**2))
 
-    #My solution to test if AI is correct
-    dx1_dpt1 = np.cos(phi1)
-    dx1_dphi1 = - pt1 * np.sin(phi1)
-    x1_err = np.sqrt((dx1_dpt1 * pt1_err)**2 + (dx1_dphi1 * phi1_err)**2)
-    dx2_dpt2 = np.cos(phi2)
-    dx2_dphi2 = - pt2 * np.sin(phi2)
-    x2_err = np.sqrt((dx2_dpt2 * pt2_err)**2 + (dx2_dphi2 * phi2_err)**2)
+    px_sum = x1 + x2
+    py_sum = y1 + y2
+    pz_sum = z1 + z2
+    e_sum = e1 + e2
 
-    dy1_dpt1 = np.sin(phi1)
-    dy1_dphi1 = pt1 * np.cos(phi1)
-    y1_err = np.sqrt((dy1_dpt1 * pt1_err)**2 + (dy1_dphi1 * phi1_err)**2)
-    dy2_dpt2 = np.sin(phi2)
-    dy2_dphi2 = pt2 * np.cos(phi2)
-    y2_err = np.sqrt((dy2_dpt2 * pt2_err)**2 + (dy2_dphi2 * phi2_err)**2)
+    def mass_derivative(denergy, dpx, dpy, dpz):
+        return (e_sum * denergy - px_sum * dpx - py_sum * dpy - pz_sum * dpz) / z_mass
 
-    dz1_dpt1 = np.sinh(eta1)
-    dz1_deta1 = pt1 * np.cosh(eta1)
-    z1_err = np.sqrt((dz1_dpt1 * pt1_err)**2 + (dz1_deta1 * eta1_err)**2)
-    dz2_dpt2 = np.sinh(eta2)
-    dz2_deta2 = pt2 * np.cosh(eta2)
-    z2_err = np.sqrt((dz2_dpt2 * pt2_err)**2 + (dz2_deta2 * eta2_err)**2)
+    dmass_dpt1 = mass_derivative(de1_dpt1, np.cos(phi1), np.sin(phi1), np.sinh(eta1))
+    dmass_dpt2 = mass_derivative(de2_dpt2, np.cos(phi2), np.sin(phi2), np.sinh(eta2))
+    dmass_deta1 = mass_derivative(de1_deta1, 0, 0, pt1 * np.cosh(eta1))
+    dmass_deta2 = mass_derivative(de2_deta2, 0, 0, pt2 * np.cosh(eta2))
+    dmass_dphi1 = mass_derivative(0, -pt1 * np.sin(phi1), pt1 * np.cos(phi1), 0)
+    dmass_dphi2 = mass_derivative(0, -pt2 * np.sin(phi2), pt2 * np.cos(phi2), 0)
+    dmass_de1 = e_sum / z_mass
+    dmass_de2 = e_sum / z_mass
 
-    x_sum_err = np.sqrt(x1_err**2 + x2_err**2)
-    y_sum_err = np.sqrt(y1_err**2 + y2_err**2)
-    z_sum_err = np.sqrt(z1_err**2 + z2_err**2)
-    e_sum_err = np.sqrt(e1_err**2 + e2_err**2)
-
-    dz_dx = -(x1 + x2) / z_mass
-    dz_dy = -(y1 + y2) / z_mass
-    dz_dz = -(z1 + z2) / z_mass
-    dz_de = (e1 + e2) / z_mass
-
-    z_mass_error = np.sqrt(
-        (dz_dx * x_sum_err)**2 +
-        (dz_dy * y_sum_err)**2 +
-        (dz_dz * z_sum_err)**2 +
-        (dz_de * e_sum_err)**2
+    z_mass_error_squared = (
+        (dmass_dpt1 * pt1_err)**2 +
+        (dmass_deta1 * eta1_err)**2 +
+        (dmass_dphi1 * phi1_err)**2 +
+        (dmass_dpt2 * pt2_err)**2 +
+        (dmass_deta2 * eta2_err)**2 +
+        (dmass_dphi2 * phi2_err)**2
     )
+    if has_supplied_energies:
+        z_mass_error_squared += (dmass_de1 * e1_err)**2 + (dmass_de2 * e2_err)**2
+    z_mass_error = np.sqrt(z_mass_error_squared)
 
     return z_mass, z_mass_error
 

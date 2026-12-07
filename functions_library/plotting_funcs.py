@@ -3,7 +3,7 @@ from numpy.typing import ArrayLike
 import matplotlib.pyplot as plt
 from pathlib import Path
 
-from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit
+from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit, width_at_half_max
 
 def _get_truth_totals(predictions : ArrayLike, truth : ArrayLike, origin_atlas : ArrayLike, z_masses_truth : ArrayLike | None = None, n_total : int = 200, bins : int | list[float] = np.arange(54.95, 135.05, 0.1),) -> tuple[np.ndarray[int], np.ndarray[int], int, int]:
     """
@@ -448,6 +448,7 @@ def create_pseudo_roc_curve(
 def get_std_plot(
     predictions : ArrayLike | str | Path,
     std_predictions : ArrayLike | str | Path,
+    truth : ArrayLike | str | Path,
     truth_origin : ArrayLike | str | Path,
     bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
     plotting_path : str | Path | None = None,
@@ -478,13 +479,20 @@ def get_std_plot(
         predictions = np.loadtxt(predictions, delimiter=',', dtype=float)
     if isinstance(std_predictions, (str, Path)):
         std_predictions = np.loadtxt(std_predictions, delimiter=',', dtype=float)
+    if isinstance(truth, (str, Path)):
+        truth = np.loadtxt(truth, delimiter=',', dtype=float) / 1000.0
     if isinstance(truth_origin, (str, Path)):
         truth_origin = np.loadtxt(truth_origin, delimiter=',', dtype=float) > 0.5
 
     predictions = predictions[truth_origin]
     std_predictions = std_predictions[truth_origin]
+    nan_mask = ~np.isnan(predictions) & ~np.isnan(std_predictions)
+    predictions = predictions[nan_mask]
+    std_predictions = std_predictions[nan_mask]
 
-    quantiles = np.linspace(0.05, 0.95, std_bins + 1)
+    truth = truth[truth_origin][nan_mask]
+
+    quantiles = np.linspace(0.03, 0.97, std_bins + 1)
     quantile_values = np.quantile(std_predictions, quantiles)
 
     def fit_pdf(x, bw_mass, bw_width, sigma_cb, alpha_cb, n_cb):
@@ -497,18 +505,40 @@ def get_std_plot(
         if quantile == quantile_values[0]:
             continue 
         if quantile == quantile_values[-1]:
-            mask = std_predictions > last_quantile
+            mask = (std_predictions > last_quantile) & (predictions > 1.0)
         else:
-            mask = (std_predictions > last_quantile) & (std_predictions <= quantile)
-        binned_predictions = predictions[mask]
-        quant_mid = (quantile+last_quantile)/2
-        guess = [91.188, quant_mid, 0.1, 1.5, 0.8]
-        save_path = f"{plotting_path}/std_fit/quantile_{quant_mid:.2f}.png" if plotting_path is not None else None
+            mask = (std_predictions > last_quantile) & (std_predictions <= quantile) & (predictions > 1.0)
+        masked_predictions = predictions[mask]
+        std_predictions_masked = std_predictions[mask]
+        truth_masked = truth[mask]
 
-        fitted_params = fit_function(binned_predictions, bins, fit_pdf, initial_guess=guess, limits=[(80.0, 110.0), (0.0, 20.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0)], save_path=save_path, infobox = False)
-        fitted_bw_width_n_error = [fitted_params[0][1], fitted_params[1][1]]
-        observed_stds.append(fitted_bw_width_n_error)
-        binned_stds.append([quant_mid, quant_mid - last_quantile])
+        if len(masked_predictions) < 1000:
+            print(f"Insufficient data points ({len(masked_predictions)}) for quantile {quantile:.2f}. Skipping this bin.")
+            last_quantile = quantile
+            continue
+
+        quant_mean = np.mean(std_predictions_masked)
+        truth_diff = truth_masked - masked_predictions
+        truth_std = np.std(truth_diff)
+        #quant_mid = np.median(std_predictions_masked)
+        #quant_std = quant_mid - last_quantile
+        #length = len(std_predictions_masked)
+        #guess = [91.188, quant_mid/100.0 + 2.0, 0.1, 1.5, 0.8]
+        #save_path = f"{plotting_path}/std_fit/quantile_{quant_mid:.2f}.png" if plotting_path is not None else None
+
+        #fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(80.0, 110.0), (0.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0)], save_path=save_path, infobox = False)
+        #if fitted_params[-1] != 1:
+        #    print(f"Fit failed for quantile {quant_mid:.2f}. Skipping this bin.")
+        #    last_quantile = quantile
+        #    continue
+        #observed_stds.append([fitted_params[0][2], fitted_params[1][2]])
+
+        #width, (low, high) = width_at_half_max(masked_predictions, bins=bins, save_path=save_path)
+        #error = (high - low) / 2
+        #observed_stds.append([width, error])
+
+        observed_stds.append(truth_std)
+        binned_stds.append(quant_mean)
         last_quantile = quantile
 
     observed_stds = np.array(observed_stds)
@@ -517,11 +547,14 @@ def get_std_plot(
     if plotting_path is not None:
         std_plot_path = Path(plotting_path) / "std_fit_results.png"
         fig, ax = plt.subplots(figsize=(8, 6))
-        ax.errorbar(binned_stds[:, 0], observed_stds[:, 0], yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
-        ax.set_xlabel('Prediction Standard Deviation Quantile Midpoint')
-        ax.set_ylabel('Fitted BW Width (GeV)')
-        ax.set_title('Fitted BW Width vs. Prediction Standard Deviation Quantiles')
+        ax.plot(observed_stds, binned_stds*1.18, '.')#, yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
+        ax.plot([0, 11], [0, 11], 'k--', label='y=x')
+        ax.set_xlabel('Observed Prediction Error (GeV)')
+        ax.set_ylabel('Quantile Mean Predicted std (GeV)')
+        ax.set_title('Observed vs Predicted Mass Resolution')
         ax.grid(True, linestyle='--', alpha=0.7)
+        ax.set_xlim(left=0, right = 11)
+        ax.set_ylim(bottom=0, top = 11)
         save_plot(std_plot_path, fig)
         plt.close()
 

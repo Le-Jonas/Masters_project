@@ -290,14 +290,15 @@ def _plot(write_string : str):
     if write_string == "std_plot":
         base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
         csv_string = f"{base_string}/csv_library"
-        predictions_paths = [f"{csv_string}/z_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
+        predictions_paths = [f"{csv_string}/z_pair_predictions_mc.csv", f"{csv_string}/z_pair_predictions_data.csv"]
         predictions_std_paths = [f"{csv_string}/z_logvar_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
+        z_mass_paths = [f"{csv_string}/z_pair_truth_mc.csv", f"{csv_string}/z_pair_atlas_data.csv"]
         origin_path = [f"{csv_string}/origin_pair_truth_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
         save_namespace = ["std_plot_mc", "std_plot_data"]
         plotting_path = f"{base_string}/plots/{date.today()}/"
 
         for i in range(2):
-            plotting_funcs.get_std_plot(predictions_paths[i], predictions_std_paths[i], origin_path[i], plotting_path = plotting_path + save_namespace[i])
+            plotting_funcs.get_std_plot(predictions_paths[i], predictions_std_paths[i], z_mass_paths[i], origin_path[i], plotting_path = plotting_path + save_namespace[i], std_bins = 14)
     
     #print(f"N_tp and N_fp for the cut threshold: {N_cut_true}, {N_cut_fit_mc}, {N_cut_fit_data}")
     #print(f"N_tp and N_fp for the pseudo-roc curve: {N_pred_true}, {N_pred_fit_mc}, {N_pred_fit_data}")
@@ -553,8 +554,8 @@ if __name__ == "__main__":
     import optuna as opt
     import json
 
-    #system_string = "Desktop/Masters" #Laptop path
-    system_string = "Coding/Master" #Desktop path
+    system_string = "Desktop/Masters" #Laptop path
+    #system_string = "Coding/Master" #Desktop path
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
