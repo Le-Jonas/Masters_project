@@ -559,12 +559,12 @@ if __name__ == "__main__":
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
-    variables = ["logvar"]
+    variables = ["type", "isolation", "pt", "logvar", "origin"]
 
     time_start = time.perf_counter()
     #_write("model_to_csv")
     #_train(10, save_model=True)
-    _plot("std_plot")
+    _plot("pseudo_roc_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")

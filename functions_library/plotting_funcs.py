@@ -2,6 +2,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 import matplotlib.pyplot as plt
 from pathlib import Path
+from iminuit import Minuit
 
 from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit, width_at_half_max
 
@@ -544,17 +545,23 @@ def get_std_plot(
     observed_stds = np.array(observed_stds)
     binned_stds = np.array(binned_stds)
 
+    def _chi2(m):
+        return np.sum(((observed_stds - binned_stds * m)/np.sqrt(observed_stds)) ** 2)
+    minimizer = Minuit(_chi2, m=1.0)
+    Minuit.errordef = Minuit.LEAST_SQUARES
+    minimizer.migrad(ncall=10000)
+
     if plotting_path is not None:
         std_plot_path = Path(plotting_path)
         fig, ax = plt.subplots(figsize=(8, 6))
-        ax.plot(observed_stds, binned_stds*1.18, '.')#, yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
-        ax.plot([0, 11], [0, 11], 'k--', label='y=x')
+        ax.plot(observed_stds, binned_stds*minimizer.values['m'], '.')#, yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
+        ax.plot([0, 16], [0, 16], 'k--', label='y=x')
         ax.set_xlabel('Observed Prediction Error (GeV)')
         ax.set_ylabel('Quantile Mean Predicted std (GeV)')
         ax.set_title('Observed vs Predicted Mass Resolution')
         ax.grid(True, linestyle='--', alpha=0.7)
-        ax.set_xlim(left=0, right = 11)
-        ax.set_ylim(bottom=0, top = 11)
+        ax.set_xlim(left=0, right = 16)
+        ax.set_ylim(bottom=0, top = 16)
         save_plot(std_plot_path, fig)
         plt.close()
 
