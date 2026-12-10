@@ -297,8 +297,7 @@ def _plot(write_string : str):
         save_namespace = ["std_plot_mc.png", "std_plot_data.png"]
         plotting_path = f"{base_string}/plots/{date.today()}/"
 
-        for i in range(2):
-            plotting_funcs.get_std_plot(predictions_paths[i], predictions_std_paths[i], z_mass_paths[i], origin_path[i], plotting_path = plotting_path + save_namespace[i], std_bins = 14)
+        plotting_funcs.get_std_plot(predictions_paths, predictions_std_paths, z_mass_paths, origin_path, plotting_path = plotting_path, std_bins = 14)
     
     #print(f"N_tp and N_fp for the cut threshold: {N_cut_true}, {N_cut_fit_mc}, {N_cut_fit_data}")
     #print(f"N_tp and N_fp for the pseudo-roc curve: {N_pred_true}, {N_pred_fit_mc}, {N_pred_fit_data}")
@@ -554,8 +553,8 @@ if __name__ == "__main__":
     import optuna as opt
     import json
 
-    #system_string = "Desktop/Masters" #Laptop path
-    system_string = "Coding/Master" #Desktop path
+    system_string = "Desktop/Masters" #Laptop path
+    #system_string = "Coding/Master" #Desktop path
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
@@ -564,7 +563,7 @@ if __name__ == "__main__":
     time_start = time.perf_counter()
     #_write("model_to_csv")
     #_train(10, save_model=True)
-    _plot("pseudo_roc_plot")
+    _plot("std_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")

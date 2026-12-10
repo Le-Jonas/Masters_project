@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 from iminuit import Minuit
 
-from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit, width_at_half_max
+from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit
 
 def _get_truth_totals(predictions : ArrayLike, truth : ArrayLike, origin_atlas : ArrayLike, z_masses_truth : ArrayLike | None = None, n_total : int = 200, bins : int | list[float] = np.arange(54.95, 135.05, 0.1),) -> tuple[np.ndarray[int], np.ndarray[int], int, int]:
     """
@@ -445,12 +445,98 @@ def create_pseudo_roc_curve(
 
     return (N_tp_mc, N_fp_mc), (N_tp_cut, N_fp_cut), (N_tp_fit_mc, N_fp_fit_mc), (N_tp_cut_mc, N_fp_cut_mc), (N_tp_fit_data, N_fp_fit_data), (N_tp_cut_data, N_fp_cut_data)
 
+def _create_std_values(
+    predictions : ArrayLike,
+    std_predictions : ArrayLike,
+    truth : ArrayLike,
+    bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
+    std_bins : int = 4,
+    plotting_path : str | Path | None = None
+):
+    """
+    Fit mass-resolution widths across quantiles of prediction uncertainty.
+
+    Arguments:
+    - predictions: Predicted mass values.
+    - std_predictions: Per-sample prediction uncertainties used to form
+      quantile bins.
+    - truth: Boolean or binary labels selecting signal samples.
+
+    Keywords:
+    - bins: Histogram edges or bin count for mass fitting.
+    - std_bins: Number of uncertainty intervals between the 5th and 95th
+      percentiles. Default is 4.
+
+    Returns:
+    - tuple: ``(observed_stds, binned_stds)``. Each row of ``observed_stds``
+      contains a fitted Breit-Wigner width and its error; each row of
+      ``binned_stds`` contains the uncertainty-quantile midpoint and half-span.
+    """
+    nan_mask = ~np.isnan(predictions) & ~np.isnan(std_predictions)
+    predictions = predictions[nan_mask]
+    std_predictions = std_predictions[nan_mask]
+    truth = truth[nan_mask]
+
+    quantiles = np.linspace(0.03, 0.97, std_bins + 1)
+    quantile_values = np.quantile(std_predictions, quantiles)
+
+    def fit_pdf(x, sigma_cb, alpha_cb, n_cb, mass):
+        return true_data_fit(x, 1, mass, 2.4955, sigma_cb, alpha_cb, n_cb, 0, x_range=(bins[0], bins[-1]))
+
+    sigma_true = []
+    sigma_fit = []
+    binned_stds = []
+    last_quantile = 0.0
+    for quantile in quantile_values:
+        if quantile == quantile_values[0]:
+            continue 
+        if quantile == quantile_values[-1]:
+            mask = (std_predictions > last_quantile) & (predictions > 1.0)
+        else:
+            mask = (std_predictions > last_quantile) & (std_predictions <= quantile) & (predictions > 1.0)
+
+        masked_predictions = predictions[mask]
+        std_predictions_masked = std_predictions[mask]
+        truth_masked = truth[mask]
+
+        if len(masked_predictions) < 1000:
+            print(f"Insufficient data points ({len(masked_predictions)}) for quantile {quantile:.2f}. Skipping this bin.")
+            last_quantile = quantile
+            continue
+
+        quant_median = np.median(std_predictions_masked)
+        truth_diff = truth_masked - masked_predictions
+        truth_std = np.std(truth_diff)
+
+        guess = [0.1, 1.5, 0.8, 91.188]
+        save_path = f"{plotting_path}/quantile_{quant_median:.2f}.png" if plotting_path is not None else None
+
+        fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (88.0, 94.0)], save_path=save_path, infobox = False)
+        if fitted_params[-1] != 1:
+            print(f"Fit failed for quantile {quant_median:.2f}. Skipping this bin.")
+            last_quantile = quantile
+            continue
+        sigma_fit.append([fitted_params[0][0], fitted_params[1][0]])
+
+        #width, (low, high) = width_at_half_max(masked_predictions, bins=bins, save_path=save_path)
+        #error = (high - low) / 2
+        #observed_stds.append([width, error])
+
+        sigma_true.append(truth_std)
+        binned_stds.append(quant_median)
+        last_quantile = quantile
+
+    sigma_true = np.array(sigma_true)
+    sigma_fit = np.array(sigma_fit)
+    binned_stds = np.array(binned_stds)
+
+    return sigma_true, sigma_fit, binned_stds
 
 def get_std_plot(
-    predictions : ArrayLike | str | Path,
-    std_predictions : ArrayLike | str | Path,
-    truth : ArrayLike | str | Path,
-    truth_origin : ArrayLike | str | Path,
+    predictions : tuple[str] | tuple[Path],
+    std_predictions : tuple[str] | tuple[Path],
+    truth : tuple[str] | tuple[Path],
+    truth_origin : tuple[str] | tuple[Path],
     bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
     plotting_path : str | Path | None = None,
     std_bins : int = 4
@@ -476,96 +562,73 @@ def get_std_plot(
       contains a fitted Breit-Wigner width and its error; each row of
       ``binned_stds`` contains the uncertainty-quantile midpoint and half-span.
     """
-    if isinstance(predictions, (str, Path)):
-        predictions = np.loadtxt(predictions, delimiter=',', dtype=float)
-    if isinstance(std_predictions, (str, Path)):
-        std_predictions = np.loadtxt(std_predictions, delimiter=',', dtype=float)
-    if isinstance(truth, (str, Path)):
-        truth = np.loadtxt(truth, delimiter=',', dtype=float) / 1000.0
-    if isinstance(truth_origin, (str, Path)):
-        truth_origin = np.loadtxt(truth_origin, delimiter=',', dtype=float) > 0.5
+    predictions_mc = np.loadtxt(predictions[0], delimiter=',', dtype=float)
+    predictions_data = np.loadtxt(predictions[1], delimiter=',', dtype=float)
+    std_predictions_mc = np.loadtxt(std_predictions[0], delimiter=',', dtype=float)
+    std_predictions_data = np.loadtxt(std_predictions[1], delimiter=',', dtype=float)
+    truth_mc = np.loadtxt(truth[0], delimiter=',', dtype=float) / 1000.0
+    truth_data = np.loadtxt(truth[1], delimiter=',', dtype=float) / 1000.0
+    truth_origin_mc = np.loadtxt(truth_origin[0], delimiter=',', dtype=float) > 0.5
+    truth_origin_data = np.loadtxt(truth_origin[1], delimiter=',', dtype=float) > 0.5
 
-    predictions = predictions[truth_origin]
-    std_predictions = std_predictions[truth_origin]
-    nan_mask = ~np.isnan(predictions) & ~np.isnan(std_predictions)
-    predictions = predictions[nan_mask]
-    std_predictions = std_predictions[nan_mask]
+    predictions_mc = predictions_mc[truth_origin_mc]
+    std_predictions_mc = std_predictions_mc[truth_origin_mc]
+    truth_mc = truth_mc[truth_origin_mc]
 
-    truth = truth[truth_origin][nan_mask]
+    predictions_data = predictions_data[truth_origin_data]
+    std_predictions_data = std_predictions_data[truth_origin_data]
+    truth_data = truth_data[truth_origin_data]
 
-    quantiles = np.linspace(0.03, 0.97, std_bins + 1)
-    quantile_values = np.quantile(std_predictions, quantiles)
+    plotting_path = Path(plotting_path) if plotting_path is not None else None
+    mc_path = plotting_path / "std_fit_mc" if plotting_path is not None else None
+    data_path = plotting_path / "std_fit_data" if plotting_path is not None else None
 
-    def fit_pdf(x, bw_mass, bw_width, sigma_cb, alpha_cb, n_cb):
-        return true_data_fit(x, 1, bw_mass, bw_width, sigma_cb, alpha_cb, n_cb, 0, x_range=(bins[0], bins[-1]))
+    sigma_true_mc, sigma_fit_mc, sigma_pred_mc = _create_std_values(predictions_mc, std_predictions_mc, truth_mc, bins=bins, std_bins=std_bins, plotting_path=mc_path)
+    sigma_true_data, sigma_fit_data, sigma_pred_data = _create_std_values(predictions_data, std_predictions_data, truth_data, bins=bins, std_bins=std_bins, plotting_path=data_path)
 
-    observed_stds = []
-    binned_stds = []
-    last_quantile = 0.0
-    for quantile in quantile_values:
-        if quantile == quantile_values[0]:
-            continue 
-        if quantile == quantile_values[-1]:
-            mask = (std_predictions > last_quantile) & (predictions > 1.0)
-        else:
-            mask = (std_predictions > last_quantile) & (std_predictions <= quantile) & (predictions > 1.0)
-        masked_predictions = predictions[mask]
-        std_predictions_masked = std_predictions[mask]
-        truth_masked = truth[mask]
 
-        if len(masked_predictions) < 1000:
-            print(f"Insufficient data points ({len(masked_predictions)}) for quantile {quantile:.2f}. Skipping this bin.")
-            last_quantile = quantile
-            continue
-
-        quant_mean = np.mean(std_predictions_masked)
-        truth_diff = truth_masked - masked_predictions
-        truth_std = np.std(truth_diff)
-        #quant_mid = np.median(std_predictions_masked)
-        #quant_std = quant_mid - last_quantile
-        #length = len(std_predictions_masked)
-        #guess = [91.188, quant_mid/100.0 + 2.0, 0.1, 1.5, 0.8]
-        #save_path = f"{plotting_path}/std_fit/quantile_{quant_mid:.2f}.png" if plotting_path is not None else None
-
-        #fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(80.0, 110.0), (0.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0)], save_path=save_path, infobox = False)
-        #if fitted_params[-1] != 1:
-        #    print(f"Fit failed for quantile {quant_mid:.2f}. Skipping this bin.")
-        #    last_quantile = quantile
-        #    continue
-        #observed_stds.append([fitted_params[0][2], fitted_params[1][2]])
-
-        #width, (low, high) = width_at_half_max(masked_predictions, bins=bins, save_path=save_path)
-        #error = (high - low) / 2
-        #observed_stds.append([width, error])
-
-        observed_stds.append(truth_std)
-        binned_stds.append(quant_mean)
-        last_quantile = quantile
-
-    observed_stds = np.array(observed_stds)
-    binned_stds = np.array(binned_stds)
-
-    def _chi2(m):
-        return np.sum(((observed_stds - binned_stds * m)/np.sqrt(observed_stds)) ** 2)
-    minimizer = Minuit(_chi2, m=1.0)
+    def _chi2_true(m):
+        return np.sum((sigma_true_mc - sigma_pred_mc * m) ** 2)
+    minimizer = Minuit(_chi2_true, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
+    m_true = minimizer.values['m']
+
+    def _chi2_fit_mc(m):
+        return np.sum(((sigma_fit_mc[:,0] - sigma_pred_mc * m) / (sigma_fit_mc[:,1] / m)) ** 2)
+    minimizer = Minuit(_chi2_fit_mc, m=1.0)
+    Minuit.errordef = Minuit.LEAST_SQUARES
+    minimizer.migrad(ncall=10000)
+    m_fit_mc = minimizer.values['m']
+
+    def _chi2_fit_data(m):
+        return np.sum(((sigma_fit_data[:,0] - sigma_pred_data * m)/(sigma_fit_data[:,1] / m)) ** 2)
+    minimizer = Minuit(_chi2_fit_data, m=1.0)
+    Minuit.errordef = Minuit.LEAST_SQUARES
+    minimizer.migrad(ncall=10000)
+    m_fit_data = minimizer.values['m']
 
     if plotting_path is not None:
-        std_plot_path = Path(plotting_path)
         fig, ax = plt.subplots(figsize=(8, 6))
-        ax.plot(observed_stds, binned_stds*minimizer.values['m'], '.')#, yerr=observed_stds[:, 1], xerr=binned_stds[:, 1], fmt='o', capsize=5)
+        ax.plot(sigma_true_mc, sigma_pred_mc*m_true, '.', label=f'MC Predicted Sigma; m={m_true:.2f}', color='deepskyblue')
+        ax.errorbar(sigma_fit_mc[:,0], sigma_pred_mc*m_fit_mc, xerr=sigma_fit_mc[:, 1], fmt='.', ecolor='navy', color='cornflowerblue', capsize=2, label=f'MC Fitted Sigma; m={m_fit_mc:.2f}')
+        ax.errorbar(sigma_fit_data[:,0], sigma_pred_data*m_fit_data, xerr=sigma_fit_data[:, 1], fmt='.', ecolor='red', color='coral', capsize=2, label=f'Data Fitted Sigma; m={m_fit_data:.2f}')
         ax.plot([0, 16], [0, 16], 'k--', label='y=x')
+
         ax.set_xlabel('Observed Prediction Error (GeV)')
-        ax.set_ylabel('Quantile Mean Predicted std (GeV)')
+        ax.set_ylabel('Quantile Mean Predicted std (GeV) * m')
         ax.set_title('Observed vs Predicted Mass Resolution')
+
+        handles, labels = ax.get_legend_handles_labels()
+        order = [0, 2, 3, 1]
+        ax.legend([handles[idx] for idx in order], [labels[idx] for idx in order])
         ax.grid(True, linestyle='--', alpha=0.7)
         ax.set_xlim(left=0, right = 16)
         ax.set_ylim(bottom=0, top = 16)
-        save_plot(std_plot_path, fig)
+        save_plot(plotting_path / "std_plot.png", fig)
         plt.close()
 
-    return observed_stds, binned_stds
+    return 1
 
 
 
