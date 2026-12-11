@@ -742,7 +742,8 @@ def models_to_csv_files(models_path : Path | str,
                         domain_input : bool = False,
                         npy_training : bool | str = False,
                         means_path : Path | str = "./means_library",
-                        prediction_list : list[str] | list[None] = [None]
+                        prediction_list : list[str] | list[None] = [None],
+                        synthetic_background : bool = False
                         ) -> None:
     """
     Run saved models on MC and data datasets and save predictions as CSVs.
@@ -1043,6 +1044,14 @@ def models_to_csv_files(models_path : Path | str,
             eventwise_mc = torch.from_numpy(eventwise_mc).float()
             eventwise_data = torch.from_numpy(eventwise_data).float()
 
+            if synthetic_background:
+                mc_inputs = _train_._create_synthetic_background(mc_inputs)
+                data_inputs = _train_._create_synthetic_background(data_inputs)
+                eventwise_mc = torch.column_stack((eventwise_mc, eventwise_mc))
+                eventwise_data = torch.column_stack((eventwise_data, eventwise_data))
+                mc_targets = torch.column_stack((mc_targets, np.zeros_like(mc_targets)))
+                data_targets = torch.column_stack((data_targets, np.zeros_like(data_targets)))
+
             num_batches = int(np.ceil(mc_inputs[0].shape[0] / batch_size))
 
             origin_predictions_mc = []
@@ -1129,6 +1138,7 @@ def datasets_to_csv_files(
     max_rows: int | None = None,
     num_workers: int = 4,
     pin_memory: bool = False,
+    synthetic_background: bool = False,
 ) -> None:
     """
     Export MC and data kinematic, identification, isolation, origin, and
@@ -1265,12 +1275,47 @@ def datasets_to_csv_files(
     for i in range(len(data_variables_pair)):
         data_variables_pair[i] = electron_predictions_to_pair_predictions(data_variables[i], data_dataset, data_pair_dataset)
 
-    z_mass_truth_mc = _misc_.compute_z_mass(mc_variables_pair[0][:, 0], mc_variables_pair[1][:, 0], mc_variables_pair[2][:, 0], mc_variables_pair[0][:, 1], mc_variables_pair[1][:, 1], mc_variables_pair[2][:, 1])
-    z_mass_atlas_mc = _misc_.compute_z_mass(mc_variables_pair[6][:, 0], mc_variables_pair[7][:, 0], mc_variables_pair[8][:, 0], mc_variables_pair[6][:, 1], mc_variables_pair[7][:, 1], mc_variables_pair[8][:, 1])
-    z_mass_atlas_data = _misc_.compute_z_mass(data_variables_pair[0][:, 0], data_variables_pair[1][:, 0], data_variables_pair[2][:, 0], data_variables_pair[0][:, 1], data_variables_pair[1][:, 1], data_variables_pair[2][:, 1])
+    if synthetic_background:
+        mc_pt_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[0]).float()).detach().numpy()
+        mc_eta_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[1]).float()).detach().numpy()
+        mc_phi_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[2]).float()).detach().numpy()
 
-    origin_atlas_mc = (abs(z_mass_atlas_mc/1000.0 - 91.2) < 100.0) & (((mc_variables_pair[4][:, 0]) == 1 & (mc_variables_pair[6][:, 0]/1000.0 > 25.0)) | ((mc_variables_pair[4][:, 1]) == 1 & (mc_variables_pair[6][:, 1]/1000.0 > 25.0)))
-    origin_atlas_data = (abs(z_mass_atlas_data/1000.0 - 91.2) < 100.0) & (((data_variables_pair[3][:, 0] == 1) & (data_variables_pair[0][:, 0]/1000.0 > 25.0)) | ((data_variables_pair[3][:, 1] == 1) & (data_variables_pair[0][:, 1]/1000.0 > 25.0)))
+        mc_pt_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[6]).float()).detach().numpy()
+        mc_eta_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[7]).float()).detach().numpy()
+        mc_phi_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[8]).float()).detach().numpy()
+
+        data_pt_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[0]).float()).detach().numpy()
+        data_eta_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[1]).float()).detach().numpy()
+        data_phi_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[2]).float()).detach().numpy()
+
+        mc_type_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[4]).float()).detach().numpy()
+        data_type_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[3]).float()).detach().numpy()
+
+    else:
+        mc_pt_truth = mc_variables_pair[0]
+        mc_eta_truth = mc_variables_pair[1]
+        mc_phi_truth = mc_variables_pair[2]
+
+        mc_pt_atlas = mc_variables_pair[6]
+        mc_eta_atlas = mc_variables_pair[7]
+        mc_phi_atlas = mc_variables_pair[8]
+        
+        data_pt_atlas = data_variables_pair[0]
+        data_eta_atlas = data_variables_pair[1]
+        data_phi_atlas = data_variables_pair[2]
+
+        mc_type_atlas = mc_variables_pair[4]
+        data_type_atlas = data_variables_pair[3]
+    
+    z_mass_truth_mc = _misc_.compute_z_mass(mc_pt_truth[:, 0], mc_eta_truth[:, 0], mc_phi_truth[:, 0], mc_pt_truth[:, 1], mc_eta_truth[:, 1], mc_phi_truth[:, 1])
+    z_mass_atlas_mc = _misc_.compute_z_mass(mc_pt_atlas[:, 0], mc_eta_atlas[:, 0], mc_phi_atlas[:, 0], mc_pt_atlas[:, 1], mc_eta_atlas[:, 1], mc_phi_atlas[:, 1])
+    z_mass_atlas_data = _misc_.compute_z_mass(data_pt_atlas[:, 0], data_eta_atlas[:, 0], data_phi_atlas[:, 0], data_pt_atlas[:, 1], data_eta_atlas[:, 1], data_phi_atlas[:, 1])
+
+    origin_atlas_mc = (((mc_type_atlas[:, 0] == 1) & (mc_pt_atlas[:, 0]/1000.0 > 25.0)) | ((mc_type_atlas[:, 1] == 1) & (mc_pt_atlas[:, 1]/1000.0 > 25.0)))
+    origin_atlas_data = (((data_type_atlas[:, 0] == 1) & (data_pt_atlas[:, 0]/1000.0 > 25.0)) | ((data_type_atlas[:, 1] == 1) & (data_pt_atlas[:, 1]/1000.0 > 25.0)))
+
+    if synthetic_background:
+        origin_truth_mc = np.column_stack((origin_truth_mc, np.zeros_like(origin_truth_mc)))
 
     np.savetxt(csv_path / "origin_pair_truth_mc.csv", origin_truth_mc[:max_rows], delimiter=",")
     np.savetxt(csv_path / "origin_pair_atlas_mc.csv", origin_atlas_mc[:max_rows], delimiter=",")

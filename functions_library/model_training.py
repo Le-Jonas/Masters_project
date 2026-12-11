@@ -497,6 +497,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
 
 def _create_synthetic_background(
     inputs: tuple[torch.Tensor, torch.Tensor],
+    seed : int = 42,
 ) -> tuple[torch.Tensor | tuple, torch.Tensor]:
     """
     Create synthetic background samples by shuffling the lepton 2 particle features across the batch.
@@ -510,7 +511,7 @@ def _create_synthetic_background(
 
     lepton1_features, lepton2_features = inputs
     batch_size = lepton1_features.shape[0]
-    lepton2_indices = torch.randperm(batch_size, device=lepton2_features.device)
+    lepton2_indices = torch.randperm(batch_size, device=lepton2_features.device, generator=torch.Generator().manual_seed(seed))
     shuffled_lepton2_features = lepton2_features[lepton2_indices]
     return (lepton1_features, shuffled_lepton2_features)
 
