@@ -3,6 +3,7 @@ from numpy.typing import ArrayLike
 import matplotlib.pyplot as plt
 from pathlib import Path
 from iminuit import Minuit
+from scipy.stats import chi2
 
 from .curve_fitting import fit_function, fit_data_to_mc, true_data_fit
 
@@ -630,5 +631,120 @@ def get_std_plot(
 
     return 1
 
+def _create_peak_histogram(
+    z_masses : ArrayLike,
+    ax : plt.Axes, 
+    bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
+    bottom : bool = False,
+    left : bool = False
+) -> None:
+    """
+    Create a histogram of Z mass values and fit it with a Breit-Wigner and Crystal Ball function.
 
+    Arguments:
+    - z_masses: Array of Z mass values to histogram and fit.
+    - ax: Matplotlib Axes object to plot on.
 
+    Keywords:
+    - bins: Histogram bin count or edges for the Z mass distribution.
+
+    Returns:
+    - None
+    """
+    hist, bin_edges = np.histogram(z_masses, bins=bins)
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    def fit_pdf(x, amplitude_sig, sigma_cb, alpha_cb, n_cb, decay_constant):
+        return true_data_fit(x, amplitude_sig, 91.188, 2.4955, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
+
+    initial_guess = [0.95, 2.5, 0.5, 1.5, 0.05]
+    fit_vals = fit_function(z_masses, bins, fit_pdf, initial_guess=initial_guess, limits=[(0.0, 1.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=None)
+
+    P_chi2 = 1 - chi2.cdf(fit_vals[2], df=len(hist) - len(initial_guess))
+    info = (
+        f"Sigma (CB) = {fit_vals[0][1]:.2f} ± {fit_vals[1][1]:.4f}\n"
+        f"P(χ^2 = {fit_vals[2]:.2f}, N_df = {len(hist) - len(initial_guess)}) = {P_chi2:.4f}"
+        )
+
+    pdf_vals = fit_pdf(bin_centers, *fit_vals[0])
+    pdf_vals *= hist.sum() * np.diff(bin_edges)
+
+    ax.plot(bin_centers, hist, drawstyle='steps-mid', label='Z Mass Histogram', color='black', zorder=2)
+    ax.plot(bin_centers, pdf_vals, label='Fitted Distribution', color='red', zorder=3)
+    ax.text(0.95, 0.95, info, transform=ax.transAxes, fontsize=10, va='top', ha='right', bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, edgecolor='black'))
+    if bottom:
+        ax.set_xlabel('Z Mass (GeV)', fontsize=16)
+    if left:
+        ax.set_ylabel('Frequency', fontsize=16)
+    ax.grid(linestyle='--', alpha=0.7)
+    return 1
+
+def create_4_peaks_plot(
+    z_predictions : tuple[str] | tuple[Path],
+    z_atlas : tuple[str] | tuple[Path],
+    origin_predictions : tuple[str] | tuple[Path],
+    origin_atlas : tuple[str] | tuple[Path],
+    bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
+    plotting_path : str | Path | None = None,
+) -> None:
+    """
+    Create 4 histogram plots comparing ML predicted and atlas Z mass distributions
+    for both signal and background samples.
+
+    Arguments:
+    - z_predictions: Tuple of paths to predicted Z mass CSV files (MC, Data).
+    - z_atlas: Tuple of paths to atlas Z mass CSV files (MC, Data).
+    - origin_predictions: Tuple of paths to predicted origin CSV files (MC, Data).
+    - origin_atlas: Tuple of paths to atlas origin CSV files (MC, Data).
+
+    Keywords:
+    - bins: Histogram bin count or edges for the Z mass distributions.
+    - plotting_path: Optional directory to save the 4-peak plot.
+
+    Returns:
+    - None
+    """
+    mc_z_predictions = np.loadtxt(z_predictions[0], delimiter=',', dtype=float)
+    data_z_predictions = np.loadtxt(z_predictions[1], delimiter=',', dtype=float)
+    
+    mc_z_atlas = np.loadtxt(z_atlas[0], delimiter=',', dtype=float)
+    data_z_atlas = np.loadtxt(z_atlas[1], delimiter=',', dtype=float)
+
+    mc_origin_predictions = np.loadtxt(origin_predictions[0], delimiter=',', dtype=float) > 0.5
+    data_origin_predictions = np.loadtxt(origin_predictions[1], delimiter=',', dtype=float) > 0.5
+
+    mc_origin_atlas = np.loadtxt(origin_atlas[0], delimiter=',', dtype=float) > 0.5
+    data_origin_atlas = np.loadtxt(origin_atlas[1], delimiter=',', dtype=float) > 0.5
+
+    fig, axes = plt.subplots(2, 2, figsize=(16, 16))
+    fig.suptitle('MC Z Mass Distributions: ML Predictions vs ATLAS Cuts', fontsize=28)
+    _create_peak_histogram(mc_z_predictions[mc_origin_predictions], axes[0, 0], bins=bins, left=True)
+    axes[0, 0].set_title('ML Z Mass and ML PID', fontsize=20)
+    _create_peak_histogram(mc_z_predictions[mc_origin_atlas], axes[0, 1], bins=bins)
+    axes[0, 1].set_title('ML Z Mass and ATLAS PID', fontsize=20)
+    _create_peak_histogram(mc_z_atlas[mc_origin_predictions], axes[1, 0], bins=bins, bottom=True, left=True)
+    axes[1, 0].set_title('ATLAS Z Mass and ML PID', fontsize=20)
+    _create_peak_histogram(mc_z_atlas[mc_origin_atlas], axes[1, 1], bins=bins, bottom=True)
+    axes[1, 1].set_title('ATLAS Z Mass and ATLAS PID', fontsize=20)
+    fig.tight_layout(rect=[0, 0.03, 1, 0.98])
+    if plotting_path:
+        plot_path = Path(plotting_path) / "4_peak_plot_mc.png"
+        save_plot(plot_path, fig)
+    plt.close()
+
+    fig, axes = plt.subplots(2, 2, figsize=(16, 16))
+    fig.suptitle('Data Z Mass Distributions: ML Predictions vs ATLAS Cuts', fontsize=28)
+    _create_peak_histogram(data_z_predictions[data_origin_predictions], axes[0, 0], bins=bins, left=True)
+    axes[0, 0].set_title('ML Z Mass and ML PID', fontsize=20)
+    _create_peak_histogram(data_z_predictions[data_origin_atlas], axes[0, 1], bins=bins)
+    axes[0, 1].set_title('ML Z Mass and ATLAS PID', fontsize=20)
+    _create_peak_histogram(data_z_atlas[data_origin_predictions], axes[1, 0], bins=bins, bottom=True, left=True)
+    axes[1, 0].set_title('ATLAS Z Mass and ML PID', fontsize=20)
+    _create_peak_histogram(data_z_atlas[data_origin_atlas], axes[1, 1], bins=bins, bottom=True)
+    axes[1, 1].set_title('ATLAS Z Mass and ATLAS PID', fontsize=20)
+    fig.tight_layout(rect=[0, 0.03, 1, 0.98])
+    if plotting_path:
+        plot_path = Path(plotting_path) / "4_peak_plot_data.png"
+        save_plot(plot_path, fig)
+    plt.close()    
+
+    return 1

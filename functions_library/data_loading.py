@@ -1376,9 +1376,9 @@ def datasets_to_csv_files(
     np.savetxt(csv_path / "origin_pair_atlas_mc.csv", origin_atlas_mc[:max_rows], delimiter=",")
     np.savetxt(csv_path / "origin_pair_atlas_data.csv", origin_atlas_data[:max_rows], delimiter=",")
 
-    np.savetxt(csv_path / "z_pair_truth_mc.csv", z_mass_truth_mc[:max_rows], delimiter=",")
-    np.savetxt(csv_path / "z_pair_atlas_mc.csv", z_mass_atlas_mc[:max_rows], delimiter=",")
-    np.savetxt(csv_path / "z_pair_atlas_data.csv", z_mass_atlas_data[:max_rows], delimiter=",")
+    np.savetxt(csv_path / "z_pair_truth_mc.csv", z_mass_truth_mc[:max_rows] / 1000.0, delimiter=",")
+    np.savetxt(csv_path / "z_pair_atlas_mc.csv", z_mass_atlas_mc[:max_rows] / 1000.0, delimiter=",")
+    np.savetxt(csv_path / "z_pair_atlas_data.csv", z_mass_atlas_data[:max_rows] / 1000.0, delimiter=",")
 
     for i in range(3):
         np.savetxt(csv_path / f"{name_list[i]}_pair_truth_mc.csv", mc_variables_pair[i][:max_rows], delimiter=",")

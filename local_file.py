@@ -1,3 +1,240 @@
+def _test(test_length: int):
+    try: 
+        base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
+        h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
+    except FileNotFoundError:
+        base_string = f"/Users/oskar/Desktop/Thesis/h5/" #Path for Oskar
+        h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
+    device = torch.device('cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu')
+
+
+    batch_size = 4096
+    num_workers = 7
+    pin_memory = False
+    persistent_workers = True
+    model_kwargs = {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 8], "event_hidden_sizes" : [64, 64, 16, 4], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1}
+    valid_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
+    mask_model_path = "./models_library/model_type.pth"
+    mixed_target_loss_weight = 0.80
+
+    test_dataset = dataset_classes.H5EgammaDataset(
+        h5_files_egam,
+        mix_files = h5_files_data,
+        mixture_ratio = 0.66,
+        exclude_features = ["truth"],
+        exclude_fields = valid_fields,
+        y_source = "truth",
+        y_field = ["pt", "truthType"],
+        fallback_source = "egammas",
+        fallback_field = ["pt", "passid_Tight"],
+        valid_fields = valid_fields,
+    )
+
+    means, stds = misc_functions.compute_mean_std(test_dataset, sample_size=100_000, batch_size=batch_size, num_workers=num_workers, pin_memory=pin_memory, persistent_workers=persistent_workers, verbosity=0)
+    sampler = data_loading.ShuffledContiguousBatchSampler(len(test_dataset), batch_size=batch_size, dataset=test_dataset, discard_remainder=True)
+    test_loader = torch.utils.data.DataLoader(test_dataset, batch_sampler = sampler, num_workers=num_workers, pin_memory=pin_memory, persistent_workers=persistent_workers)
+
+    particle_fields = [field for field in test_dataset.fields if not field.startswith("eventwise_")]
+    event_fields = [field for field in test_dataset.fields if field.startswith("eventwise_")]
+
+    event_size = len(event_fields) + 1
+    particle_size = len(particle_fields)
+    embedding_size = model_kwargs["particle_hidden_sizes"][-1] + model_kwargs["event_hidden_sizes"][-1]
+
+    model = neural_models.ParticleOriginNetwork(
+        particle_size,
+        event_size,
+        **model_kwargs
+    ).to(device)
+
+    mask_model = neural_models.ParticleOriginNetwork(
+        particle_size,
+        event_size,
+        **model_kwargs
+    ).to(device)
+    mask_model.load_state_dict(torch.load(mask_model_path, map_location=device))
+
+    loss_function = training_classes.LogCoshLoss().to(device)
+    optimizer = torch.optim.Adam(model.parameters())
+
+    for state in optimizer.state.values():
+        for key, value in state.items():
+            if torch.is_tensor(value):
+                state[key] = value.to(device)
+
+
+    means_i, means_e = model_training._move_to_device(means, device)
+    stds_i, stds_e = model_training._move_to_device(stds, device)
+
+    mask_model.eval()
+    for parameter in mask_model.parameters():
+        parameter.requires_grad_(False)
+
+    print(f"Warming up the loader and data files {test_length} batches")
+    for batch, data in enumerate(test_loader):
+        if batch >= test_length:
+            break
+
+    print(f"Starting time evaluation of loading only for {test_length} batches")
+    time_start = time.perf_counter()
+    for batch, data in enumerate(test_loader):
+        if batch >= test_length:
+            break
+    time_end = time.perf_counter()
+    print(f"Time taken to load {test_length} batches: {time_end - time_start:.2f} seconds")
+
+    print(f"Starting time evaluation of loading and preprocessing for {test_length} batches")
+    time_start = time.perf_counter()
+    for batch, data in enumerate(test_loader):
+        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True)
+        if batch >= test_length:
+            break
+    time_end = time.perf_counter()
+    print(f"Time taken to load and preprocess {test_length} batches: {time_end - time_start:.2f} seconds")
+
+    print(f"Starting time evaluation of full training process for {test_length} batches")
+    time_start = time.perf_counter()
+    running_loss = 0.0
+    samples_seen = 0
+    for batch, data in enumerate(test_loader):
+        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True)
+        optimizer.zero_grad()
+        outputs = model_training._call_with_inputs(model, inputs, eventwise_features)
+        targets = targets.to(dtype=outputs.dtype)
+
+        loss = model_training._weighted_task_loss(
+            loss_function,
+            outputs,
+            targets,
+            domain_targets,
+            mixed_target_loss_weight,
+        )
+
+        loss.backward()
+        optimizer.step()
+        batch_size = targets.size(0)
+        running_loss += loss.item() * batch_size
+        samples_seen += batch_size
+        average_loss = running_loss / samples_seen
+
+        if batch >= test_length:
+            break
+    time_end = time.perf_counter()
+    print(f"Time taken to train on {test_length} batches: {time_end - time_start:.2f} seconds")
+    print(f"Testing completed successfully.")
+    return 1
+
+def _optimize(n_trials: int):
+
+    if len(variables) != 1:
+        raise ValueError("Hyperparameter optimization is only supported for a single variable at a time.")
+    global npy_lr_modify
+
+    def objective(trial):
+        global npy_lr_modify
+        # Define the hyperparameter search space
+        if True:
+            optimizer_kwargs_dict[variables[0]]["lr"] = trial.suggest_float('learning_rate', 5e-5, 5e-3, log=True)
+            optimizer_kwargs_dict[variables[0]]["momentum"] = trial.suggest_float('momentum', 0.90, 0.99, log=True)
+            optimizer_kwargs_dict[variables[0]]["weight_decay"] = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
+            optimizer_kwargs_dict[variables[0]]["ns_steps"] = trial.suggest_int('ns_steps', 1, 10)
+            #nsa = trial.suggest_float('ns_coeff_1', 0.1, 10.0, log=True)
+            #nsb = -trial.suggest_float('ns_coeff_2', 0.1, 10.0, log=True)
+            #nsc = trial.suggest_float('ns_coeff_3', 0.1, 10.0, log=True)
+            #optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (nsa, nsb, nsc)
+
+
+            npy_lr_modify = True
+
+        if False:
+            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 16, 512, step=16)
+            event_hidden_sizes = trial.suggest_int('event_hidden_sizes', 8, 64, step=8)
+            consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 8, min(256, particle_hidden_sizes//2), step=8)
+            particle_hidden_length = trial.suggest_int('particle_hidden_length', 1, 5)
+            event_hidden_length = trial.suggest_int('event_hidden_length', 1, 4)
+            consolidation_hidden_length = trial.suggest_int('consolidation_hidden_length', 1, 5)
+
+            model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [particle_hidden_sizes * 2] + [particle_hidden_sizes] * particle_hidden_length + [particle_hidden_sizes // 2] * 2
+            model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [event_hidden_sizes * 2] + [event_hidden_sizes] * event_hidden_length + [event_hidden_sizes // 4]
+            model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [consolidation_hidden_sizes] * consolidation_hidden_length + [consolidation_hidden_sizes // 4]
+
+        
+        return _train(10, save_model = False, trial=trial)
+
+    study = opt.create_study(
+        direction='minimize',
+        pruner=opt.pruners.MedianPruner(
+            n_startup_trials=5,
+            n_warmup_steps=3,
+        ),
+    )
+    study.optimize(objective, n_trials=n_trials)
+
+    completed_trials = [
+        trial for trial in study.trials
+        if trial.state == opt.trial.TrialState.COMPLETE and trial.value is not None
+    ]
+    top_trials = sorted(completed_trials, key=lambda trial: trial.value)[:3]
+    if not top_trials:
+        raise RuntimeError("No Optuna trials completed successfully.")
+
+    top_results = [
+        {
+            "rank": rank,
+            "trial_number": trial.number,
+            "value": trial.value,
+            "params": trial.params,
+        }
+        for rank, trial in enumerate(top_trials, start=1)
+    ]
+    results_path = Path("./optuna_results") / f"top3_{variables[0]}.json"
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    with results_path.open("w", encoding="utf-8") as results_file:
+        json.dump(top_results, results_file, indent=2)
+
+    print(f"Best loss achieved: {study.best_value}")
+    print(f"Best parameter values: {study.best_params}")
+    print(f"Top {len(top_results)} trial results saved to {results_path}")
+    print("Hyperparameter optimization completed successfully.")
+
+    return 1
+
+def _test_optimization(optuna_res : str):
+    global npy_lr_modify
+    
+    if len(variables) != 1:
+        raise ValueError("Hyperparameter optimization testing is only supported for a single variable at a time.")
+
+    optuna_res_path = Path(optuna_res) / f"top3_{variables[0]}.json"
+    if not optuna_res_path.is_file():
+        raise FileNotFoundError(f"Optuna results file not found: {optuna_res_path}")
+
+    with optuna_res_path.open("r", encoding="utf-8") as results_file:
+        top_results = json.load(results_file)
+
+    if not top_results:
+        raise ValueError("No trial results found in the Optuna results file.")
+
+    for trial in top_results:
+        params = trial["params"]
+        #model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [params['particle_hidden_sizes'] * 2] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
+        #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [params['event_hidden_sizes'] * 2] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
+        #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [params['consolidation_hidden_sizes'] // 4]
+        optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
+        optimizer_kwargs_dict[variables[0]]["momentum"] = params['momentum']
+        optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
+        optimizer_kwargs_dict[variables[0]]["ns_steps"] = params['ns_steps']
+        #optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (params['ns_coeff_1'], -params['ns_coeff_2'], params['ns_coeff_3'])
+        npy_lr_modify = True
+
+        losses = []
+        for _ in range(3):
+            loss = _train(20, save_model=False)
+            losses.append(loss)
+        avg_loss = sum(losses) / len(losses)
+        min_loss = min(losses)
+        print(f"Trial {trial['trial_number']} - Average Loss over 3 runs: {avg_loss:.6f}, Minimum Loss: {min_loss:.6f}")
+
 def _find_h5_files(base_string: str ) -> tuple:
     egam1_str = base_string + "MC_EGAM1"
     egam7_str = base_string + "MC_EGAM7"
@@ -274,274 +511,33 @@ def _write(write_string):
     return 1
 
 def _plot(write_string : str):
-    if write_string == "pseudo_roc_plot":
-        base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
-        csv_string = f"{base_string}/csv_library"
-        atlas_mass_paths = [f"{csv_string}/z_pair_atlas_mc.csv", f"{csv_string}/z_pair_atlas_data.csv"]
-        atlas_origin_paths = [f"{csv_string}/origin_pair_atlas_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
-        predictions_paths = [f"{csv_string}/origin_pair_predictions_mc.csv", f"{csv_string}/origin_pair_predictions_data.csv"]
-        origin_truth_path = f"{csv_string}/origin_pair_truth_mc.csv"
-        z_mass_truth_path = f"{csv_string}/z_pair_truth_mc.csv"
-        save_namespace = ["mc", "data"]
-        plotting_path = f"{base_string}/plots/{date.today()}/"
+    base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
+    csv_string = f"{base_string}/csv_library"
+    atlas_mass_paths = [f"{csv_string}/z_pair_atlas_mc.csv", f"{csv_string}/z_pair_atlas_data.csv"]
+    atlas_origin_paths = [f"{csv_string}/origin_pair_atlas_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
+    ml_origin_paths = [f"{csv_string}/origin_pair_predictions_mc.csv", f"{csv_string}/origin_pair_predictions_data.csv"]
+    ml_mass_paths = [f"{csv_string}/z_pair_predictions_mc.csv", f"{csv_string}/z_pair_predictions_data.csv"]
+    ml_mass_std_paths = [f"{csv_string}/z_logvar_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
+    truth_origin_path = f"{csv_string}/origin_pair_truth_mc.csv"
+    truth_mass_path = f"{csv_string}/z_pair_truth_mc.csv"
 
+    plotting_path = f"{base_string}/plots/{date.today()}/"
+    bins = np.arange(54.95, 135.05, 0.1)
+
+    if write_string == "pseudo_roc_plot":
+        save_namespace = ["mc", "data"]
         N_pred_true, N_cut_true, N_pred_fit_mc, N_cut_fit_mc, N_pred_fit_data, N_cut_fit_data = plotting_funcs.create_pseudo_roc_curve(
-            predictions_paths, atlas_mass_paths, atlas_origin_paths, origin_truth_path, z_mass_truth_path, plotting_path, 
-            save_namespace=save_namespace, bins = np.arange(54.75, 125.25, 0.5), n_total = 200)
+            ml_origin_paths, atlas_mass_paths, atlas_origin_paths, truth_origin_path, truth_mass_path, plotting_path, 
+            save_namespace=save_namespace, bins = bins, n_total = 200)
 
     if write_string == "std_plot":
-        base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
-        csv_string = f"{base_string}/csv_library"
-        predictions_paths = [f"{csv_string}/z_pair_predictions_mc.csv", f"{csv_string}/z_pair_predictions_data.csv"]
-        predictions_std_paths = [f"{csv_string}/z_logvar_pair_predictions_mc.csv", f"{csv_string}/z_logvar_pair_predictions_data.csv"]
-        z_mass_paths = [f"{csv_string}/z_pair_truth_mc.csv", f"{csv_string}/z_pair_atlas_data.csv"]
-        origin_path = [f"{csv_string}/origin_pair_truth_mc.csv", f"{csv_string}/origin_pair_atlas_data.csv"]
-        save_namespace = ["std_plot_mc.png", "std_plot_data.png"]
-        plotting_path = f"{base_string}/plots/{date.today()}/"
+        plotting_funcs.get_std_plot(ml_mass_paths, ml_mass_std_paths, truth_mass_path, truth_origin_path, plotting_path = plotting_path, std_bins = 14, bins = bins)
 
-        plotting_funcs.get_std_plot(predictions_paths, predictions_std_paths, z_mass_paths, origin_path, plotting_path = plotting_path, std_bins = 14)
-    
-    #print(f"N_tp and N_fp for the cut threshold: {N_cut_true}, {N_cut_fit_mc}, {N_cut_fit_data}")
-    #print(f"N_tp and N_fp for the pseudo-roc curve: {N_pred_true}, {N_pred_fit_mc}, {N_pred_fit_data}")
-
+    if write_string == "4_peak_plot":
+        plotting_funcs.create_4_peaks_plot(ml_mass_paths, atlas_mass_paths, ml_origin_paths, atlas_origin_paths, plotting_path = plotting_path, bins = bins)
     print("Plotting completed successfully.")
 
-def _test(test_length: int):
-    try: 
-        base_string = f"C:/Users/jonas/{system_string}/Main/h5/"
-        h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
-    except FileNotFoundError:
-        base_string = f"/Users/oskar/Desktop/Thesis/h5/" #Path for Oskar
-        h5_files_egam1, h5_files_egam7, h5_files_data, h5_files_egam = _find_h5_files(base_string)
-    device = torch.device('cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu')
 
-
-    batch_size = 4096
-    num_workers = 7
-    pin_memory = False
-    persistent_workers = True
-    model_kwargs = {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 8], "event_hidden_sizes" : [64, 64, 16, 4], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1}
-    valid_fields = {"egammas": ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
-    mask_model_path = "./models_library/model_type.pth"
-    mixed_target_loss_weight = 0.80
-
-    test_dataset = dataset_classes.H5EgammaDataset(
-        h5_files_egam,
-        mix_files = h5_files_data,
-        mixture_ratio = 0.66,
-        exclude_features = ["truth"],
-        exclude_fields = valid_fields,
-        y_source = "truth",
-        y_field = ["pt", "truthType"],
-        fallback_source = "egammas",
-        fallback_field = ["pt", "passid_Tight"],
-        valid_fields = valid_fields,
-    )
-
-    means, stds = misc_functions.compute_mean_std(test_dataset, sample_size=100_000, batch_size=batch_size, num_workers=num_workers, pin_memory=pin_memory, persistent_workers=persistent_workers, verbosity=0)
-    sampler = data_loading.ShuffledContiguousBatchSampler(len(test_dataset), batch_size=batch_size, dataset=test_dataset, discard_remainder=True)
-    test_loader = torch.utils.data.DataLoader(test_dataset, batch_sampler = sampler, num_workers=num_workers, pin_memory=pin_memory, persistent_workers=persistent_workers)
-
-    particle_fields = [field for field in test_dataset.fields if not field.startswith("eventwise_")]
-    event_fields = [field for field in test_dataset.fields if field.startswith("eventwise_")]
-
-    event_size = len(event_fields) + 1
-    particle_size = len(particle_fields)
-    embedding_size = model_kwargs["particle_hidden_sizes"][-1] + model_kwargs["event_hidden_sizes"][-1]
-
-    model = neural_models.ParticleOriginNetwork(
-        particle_size,
-        event_size,
-        **model_kwargs
-    ).to(device)
-
-    mask_model = neural_models.ParticleOriginNetwork(
-        particle_size,
-        event_size,
-        **model_kwargs
-    ).to(device)
-    mask_model.load_state_dict(torch.load(mask_model_path, map_location=device))
-
-    loss_function = training_classes.LogCoshLoss().to(device)
-    optimizer = torch.optim.Adam(model.parameters())
-
-    for state in optimizer.state.values():
-        for key, value in state.items():
-            if torch.is_tensor(value):
-                state[key] = value.to(device)
-
-
-    means_i, means_e = model_training._move_to_device(means, device)
-    stds_i, stds_e = model_training._move_to_device(stds, device)
-
-    mask_model.eval()
-    for parameter in mask_model.parameters():
-        parameter.requires_grad_(False)
-
-    print(f"Warming up the loader and data files {test_length} batches")
-    for batch, data in enumerate(test_loader):
-        if batch >= test_length:
-            break
-
-    print(f"Starting time evaluation of loading only for {test_length} batches")
-    time_start = time.perf_counter()
-    for batch, data in enumerate(test_loader):
-        if batch >= test_length:
-            break
-    time_end = time.perf_counter()
-    print(f"Time taken to load {test_length} batches: {time_end - time_start:.2f} seconds")
-
-    print(f"Starting time evaluation of loading and preprocessing for {test_length} batches")
-    time_start = time.perf_counter()
-    for batch, data in enumerate(test_loader):
-        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True)
-        if batch >= test_length:
-            break
-    time_end = time.perf_counter()
-    print(f"Time taken to load and preprocess {test_length} batches: {time_end - time_start:.2f} seconds")
-
-    print(f"Starting time evaluation of full training process for {test_length} batches")
-    time_start = time.perf_counter()
-    running_loss = 0.0
-    samples_seen = 0
-    for batch, data in enumerate(test_loader):
-        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True)
-        optimizer.zero_grad()
-        outputs = model_training._call_with_inputs(model, inputs, eventwise_features)
-        targets = targets.to(dtype=outputs.dtype)
-
-        loss = model_training._weighted_task_loss(
-            loss_function,
-            outputs,
-            targets,
-            domain_targets,
-            mixed_target_loss_weight,
-        )
-
-        loss.backward()
-        optimizer.step()
-        batch_size = targets.size(0)
-        running_loss += loss.item() * batch_size
-        samples_seen += batch_size
-        average_loss = running_loss / samples_seen
-
-        if batch >= test_length:
-            break
-    time_end = time.perf_counter()
-    print(f"Time taken to train on {test_length} batches: {time_end - time_start:.2f} seconds")
-    print(f"Testing completed successfully.")
-    return 1
-
-def _optimize(n_trials: int):
-
-    if len(variables) != 1:
-        raise ValueError("Hyperparameter optimization is only supported for a single variable at a time.")
-    global npy_lr_modify
-
-    def objective(trial):
-        global npy_lr_modify
-        # Define the hyperparameter search space
-        if True:
-            optimizer_kwargs_dict[variables[0]]["lr"] = trial.suggest_float('learning_rate', 5e-5, 5e-3, log=True)
-            optimizer_kwargs_dict[variables[0]]["momentum"] = trial.suggest_float('momentum', 0.90, 0.99, log=True)
-            optimizer_kwargs_dict[variables[0]]["weight_decay"] = trial.suggest_float('weight_decay', 1e-8, 1e-1, log=True)
-            optimizer_kwargs_dict[variables[0]]["ns_steps"] = trial.suggest_int('ns_steps', 1, 10)
-            #nsa = trial.suggest_float('ns_coeff_1', 0.1, 10.0, log=True)
-            #nsb = -trial.suggest_float('ns_coeff_2', 0.1, 10.0, log=True)
-            #nsc = trial.suggest_float('ns_coeff_3', 0.1, 10.0, log=True)
-            #optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (nsa, nsb, nsc)
-
-
-            npy_lr_modify = True
-
-        if False:
-            particle_hidden_sizes = trial.suggest_int('particle_hidden_sizes', 16, 512, step=16)
-            event_hidden_sizes = trial.suggest_int('event_hidden_sizes', 8, 64, step=8)
-            consolidation_hidden_sizes = trial.suggest_int('consolidation_hidden_sizes', 8, min(256, particle_hidden_sizes//2), step=8)
-            particle_hidden_length = trial.suggest_int('particle_hidden_length', 1, 5)
-            event_hidden_length = trial.suggest_int('event_hidden_length', 1, 4)
-            consolidation_hidden_length = trial.suggest_int('consolidation_hidden_length', 1, 5)
-
-            model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [particle_hidden_sizes * 2] + [particle_hidden_sizes] * particle_hidden_length + [particle_hidden_sizes // 2] * 2
-            model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [event_hidden_sizes * 2] + [event_hidden_sizes] * event_hidden_length + [event_hidden_sizes // 4]
-            model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [consolidation_hidden_sizes] * consolidation_hidden_length + [consolidation_hidden_sizes // 4]
-
-        
-        return _train(10, save_model = False, trial=trial)
-
-    study = opt.create_study(
-        direction='minimize',
-        pruner=opt.pruners.MedianPruner(
-            n_startup_trials=5,
-            n_warmup_steps=3,
-        ),
-    )
-    study.optimize(objective, n_trials=n_trials)
-
-    completed_trials = [
-        trial for trial in study.trials
-        if trial.state == opt.trial.TrialState.COMPLETE and trial.value is not None
-    ]
-    top_trials = sorted(completed_trials, key=lambda trial: trial.value)[:3]
-    if not top_trials:
-        raise RuntimeError("No Optuna trials completed successfully.")
-
-    top_results = [
-        {
-            "rank": rank,
-            "trial_number": trial.number,
-            "value": trial.value,
-            "params": trial.params,
-        }
-        for rank, trial in enumerate(top_trials, start=1)
-    ]
-    results_path = Path("./optuna_results") / f"top3_{variables[0]}.json"
-    results_path.parent.mkdir(parents=True, exist_ok=True)
-    with results_path.open("w", encoding="utf-8") as results_file:
-        json.dump(top_results, results_file, indent=2)
-
-    print(f"Best loss achieved: {study.best_value}")
-    print(f"Best parameter values: {study.best_params}")
-    print(f"Top {len(top_results)} trial results saved to {results_path}")
-    print("Hyperparameter optimization completed successfully.")
-
-    return 1
-
-def _test_optimization(optuna_res : str):
-    global npy_lr_modify
-    
-    if len(variables) != 1:
-        raise ValueError("Hyperparameter optimization testing is only supported for a single variable at a time.")
-
-    optuna_res_path = Path(optuna_res) / f"top3_{variables[0]}.json"
-    if not optuna_res_path.is_file():
-        raise FileNotFoundError(f"Optuna results file not found: {optuna_res_path}")
-
-    with optuna_res_path.open("r", encoding="utf-8") as results_file:
-        top_results = json.load(results_file)
-
-    if not top_results:
-        raise ValueError("No trial results found in the Optuna results file.")
-
-    for trial in top_results:
-        params = trial["params"]
-        #model_kwargs_dict[variables[0]]["particle_hidden_sizes"] = [params['particle_hidden_sizes'] * 2] + [params['particle_hidden_sizes']] * params['particle_hidden_length'] + [params['particle_hidden_sizes'] // 2] * 2
-        #model_kwargs_dict[variables[0]]["event_hidden_sizes"] = [params['event_hidden_sizes'] * 2] + [params['event_hidden_sizes']] * params['event_hidden_length'] + [params['event_hidden_sizes'] // 4]
-        #model_kwargs_dict[variables[0]]["consolidation_hidden_sizes"] = [params['consolidation_hidden_sizes']] * params['consolidation_hidden_length'] + [params['consolidation_hidden_sizes'] // 4]
-        optimizer_kwargs_dict[variables[0]]["lr"] = params['learning_rate']
-        optimizer_kwargs_dict[variables[0]]["momentum"] = params['momentum']
-        optimizer_kwargs_dict[variables[0]]["weight_decay"] = params['weight_decay']
-        optimizer_kwargs_dict[variables[0]]["ns_steps"] = params['ns_steps']
-        #optimizer_kwargs_dict[variables[0]]["ns_coefficients"] = (params['ns_coeff_1'], -params['ns_coeff_2'], params['ns_coeff_3'])
-        npy_lr_modify = True
-
-        losses = []
-        for _ in range(3):
-            loss = _train(20, save_model=False)
-            losses.append(loss)
-        avg_loss = sum(losses) / len(losses)
-        min_loss = min(losses)
-        print(f"Trial {trial['trial_number']} - Average Loss over 3 runs: {avg_loss:.6f}, Minimum Loss: {min_loss:.6f}")
 
 if __name__ == "__main__":
     import torch
@@ -564,9 +560,9 @@ if __name__ == "__main__":
 
     time_start = time.perf_counter()
     #_write("model_to_csv")
-    _write("data_to_csv")
+    #_write("data_to_csv")
     #_train(10, save_model=True)
-    #_plot("std_plot")
+    _plot("4_peak_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")
