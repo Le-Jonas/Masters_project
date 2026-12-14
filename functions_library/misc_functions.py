@@ -927,3 +927,20 @@ def angular_difference(predicted : torch.Tensor, target : torch.Tensor) -> torch
         torch.sin(predicted - target),
         torch.cos(predicted - target),
     )
+
+def trycont(func, *args, **kwargs):
+    """
+    Attempt to call a function with the provided arguments. If an exception occurs, print the error message and return None.
+
+    Arguments:
+        func: The function to be called.
+        *args: Positional arguments to be passed to the function.
+        **kwargs: Keyword arguments to be passed to the function.
+
+    Returns:
+        The result of the function call if successful; otherwise, None.
+    """
+    try:
+        return func(*args, **kwargs)
+    except Exception as e:
+        return None

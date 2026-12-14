@@ -720,8 +720,6 @@ def electron_predictions_to_pair_predictions(
     return pair_predictions
 
 
-
-
 def models_to_csv_files(models_path : Path | str, 
                         csv_path : Path | str, 
                         model_kwargs_dict : dict[str, dict[str, list[int]]],
@@ -1045,12 +1043,12 @@ def models_to_csv_files(models_path : Path | str,
             eventwise_data = torch.from_numpy(eventwise_data).float()
 
             if synthetic_background:
-                mc_inputs = _train_._create_synthetic_background(mc_inputs)
-                data_inputs = _train_._create_synthetic_background(data_inputs)
-                eventwise_mc = torch.column_stack((eventwise_mc, eventwise_mc))
-                eventwise_data = torch.column_stack((eventwise_data, eventwise_data))
-                mc_targets = torch.column_stack((mc_targets, np.zeros_like(mc_targets)))
-                data_targets = torch.column_stack((data_targets, np.zeros_like(data_targets)))
+                mc_synth_input = _train_._create_synthetic_background(mc_inputs)
+                data_synth_input = _train_._create_synthetic_background(data_inputs)
+                mc_inputs = torch.cat((mc_inputs[0], mc_synth_input[0]), dim=0), torch.cat((mc_inputs[1], mc_synth_input[1]), dim=0)
+                data_inputs = torch.cat((data_inputs[0], data_synth_input[0]), dim=0), torch.cat((data_inputs[1], data_synth_input[1]), dim=0)
+                eventwise_mc = torch.row_stack((eventwise_mc, eventwise_mc))
+                eventwise_data = torch.row_stack((eventwise_data, eventwise_data))
 
             num_batches = int(np.ceil(mc_inputs[0].shape[0] / batch_size))
 
@@ -1093,40 +1091,83 @@ def models_to_csv_files(models_path : Path | str,
             np.savetxt(csv_mc_pair_file, mc_pair_predictions[:max_rows], delimiter=",")
             np.savetxt(csv_data_pair_file, data_pair_predictions[:max_rows], delimiter=",")
 
-            if name_parts[-2] == "pt" and name_parts[-1] == "logvar": #Requires the relevant library entries to be present
-                try:
-                    eta_truth_mc = np.loadtxt(csv_path / "eta_pair_truth_mc.csv", delimiter=",")
-                    phi_truth_mc = np.loadtxt(csv_path / "phi_pair_truth_mc.csv", delimiter=",")
-                    eta_atlas_data = np.loadtxt(csv_path / "eta_pair_atlas_data.csv", delimiter=",")
-                    phi_atlas_data = np.loadtxt(csv_path / "phi_pair_atlas_data.csv", delimiter=",")
-
-                    pt_predictions_mc = np.loadtxt(csv_path / "pt_paired_predictions_mc.csv", delimiter=",")
-                    pt_predictions_data = np.loadtxt(csv_path / "pt_paired_predictions_data.csv", delimiter=",")
-                except FileNotFoundError:
-                    print("Required CSV files for z mass calculation not found. Skipping z mass calculation.")
-                    continue
-
-                p1_mc = (pt_predictions_mc[:, 0], eta_truth_mc[:, 0], phi_truth_mc[:, 0])
-                p1_mc_err = (mc_pair_predictions[:, 0], np.zeros_like(eta_truth_mc[:, 0]), np.zeros_like(phi_truth_mc[:, 0])) #Assumes 0 error for eta and phi, as error is dominated by pt error
-                p2_mc = (pt_predictions_mc[:, 1], eta_truth_mc[:, 1], phi_truth_mc[:, 1])
-                p2_mc_err = (mc_pair_predictions[:, 1], np.zeros_like(eta_truth_mc[:, 1]), np.zeros_like(phi_truth_mc[:, 1]))
-
-                p1_data = (pt_predictions_data[:, 0], eta_atlas_data[:, 0], phi_atlas_data[:, 0])
-                p1_data_err = (data_pair_predictions[:, 0], np.zeros_like(eta_atlas_data[:, 0]), np.zeros_like(phi_atlas_data[:, 0]))
-                p2_data = (pt_predictions_data[:, 1], eta_atlas_data[:, 1], phi_atlas_data[:, 1])
-                p2_data_err = (data_pair_predictions[:, 1], np.zeros_like(eta_atlas_data[:, 1]), np.zeros_like(phi_atlas_data[:, 1]))
-
-                z_pair_mc = _misc_.compute_z_mass_with_error(p1_mc, p1_mc_err, p2_mc, p2_mc_err)
-                z_pair_data = _misc_.compute_z_mass_with_error(p1_data, p1_data_err, p2_data, p2_data_err)
-
-                np.savetxt(csv_path / "z_pair_predictions_mc.csv", z_pair_mc[0][:max_rows], delimiter=",")
-                np.savetxt(csv_path / "z_logvar_pair_predictions_mc.csv", z_pair_mc[1][:max_rows], delimiter=",")
-                np.savetxt(csv_path / "z_pair_predictions_data.csv", z_pair_data[0][:max_rows], delimiter=",")
-                np.savetxt(csv_path / "z_logvar_pair_predictions_data.csv", z_pair_data[1][:max_rows], delimiter=",")
-
             pair_mc_dataset.close()
             pair_data_dataset.close()
+    if model_type == "pair":
+        try:
+            eta_truth_mc = np.loadtxt(csv_path / "eta_pair_truth_mc.csv", delimiter=",")
+            phi_truth_mc = np.loadtxt(csv_path / "phi_pair_truth_mc.csv", delimiter=",")
+            eta_atlas_data = np.loadtxt(csv_path / "eta_pair_atlas_data.csv", delimiter=",")
+            phi_atlas_data = np.loadtxt(csv_path / "phi_pair_atlas_data.csv", delimiter=",")
 
+            pt_predictions_mc = np.loadtxt(csv_path / "pt_paired_predictions_mc.csv", delimiter=",")
+            pt_predictions_data = np.loadtxt(csv_path / "pt_paired_predictions_data.csv", delimiter=",")
+            pt_logvar_predictions_mc = np.loadtxt(csv_path / "pt_logvar_paired_predictions_mc.csv", delimiter=",")
+            pt_logvar_predictions_data = np.loadtxt(csv_path / "pt_logvar_paired_predictions_data.csv", delimiter=",")
+        except FileNotFoundError:
+            print("Required CSV files for z mass calculation not found. Skipping z mass calculation.")
+            return 1
+
+        if synthetic_background:
+            pt_predictions_mc = append_synthetic_background(pt_predictions_mc.T)
+            pt_predictions_data = append_synthetic_background(pt_predictions_data.T)
+            pt_logvar_predictions_mc = append_synthetic_background(pt_logvar_predictions_mc.T)
+            pt_logvar_predictions_data = append_synthetic_background(pt_logvar_predictions_data.T)
+            eta_truth_mc = append_synthetic_background(eta_truth_mc.T)
+            eta_atlas_data = append_synthetic_background(eta_atlas_data.T)
+            phi_truth_mc = append_synthetic_background(phi_truth_mc.T)
+            phi_atlas_data = append_synthetic_background(phi_atlas_data.T)
+
+        else:
+            pt_predictions_mc = pt_predictions_mc.T
+            pt_predictions_data = pt_predictions_data.T
+            pt_logvar_predictions_mc = pt_logvar_predictions_mc.T
+            pt_logvar_predictions_data = pt_logvar_predictions_data.T
+            eta_truth_mc = eta_truth_mc.T
+            phi_truth_mc = phi_truth_mc.T
+            eta_atlas_data = eta_atlas_data.T
+            phi_atlas_data = phi_atlas_data.T
+
+        p1_mc = (pt_predictions_mc[0], eta_truth_mc[0], phi_truth_mc[0])
+        p1_mc_err = (pt_logvar_predictions_mc[0], np.zeros_like(eta_truth_mc[0]), np.zeros_like(phi_truth_mc[0])) #Assumes 0 error for eta and phi, as error is dominated by pt error
+        p2_mc = (pt_predictions_mc[1], eta_truth_mc[1], phi_truth_mc[1])
+        p2_mc_err = (pt_logvar_predictions_mc[1], np.zeros_like(eta_truth_mc[1]), np.zeros_like(phi_truth_mc[1]))
+
+        p1_data = (pt_predictions_data[0], eta_atlas_data[0], phi_atlas_data[0])
+        p1_data_err = (pt_logvar_predictions_data[0], np.zeros_like(eta_atlas_data[0]), np.zeros_like(phi_atlas_data[0]))
+        p2_data = (pt_predictions_data[1], eta_atlas_data[1], phi_atlas_data[1])
+        p2_data_err = (pt_logvar_predictions_data[1], np.zeros_like(eta_atlas_data[1]), np.zeros_like(phi_atlas_data[1]))
+
+        z_pair_mc = _misc_.compute_z_mass_with_error(p1_mc, p1_mc_err, p2_mc, p2_mc_err)
+        z_pair_data = _misc_.compute_z_mass_with_error(p1_data, p1_data_err, p2_data, p2_data_err)
+
+        np.savetxt(csv_path / "z_pair_predictions_mc.csv", z_pair_mc[0][:max_rows], delimiter=",")
+        np.savetxt(csv_path / "z_logvar_pair_predictions_mc.csv", z_pair_mc[1][:max_rows], delimiter=",")
+        np.savetxt(csv_path / "z_pair_predictions_data.csv", z_pair_data[0][:max_rows], delimiter=",")
+        np.savetxt(csv_path / "z_logvar_pair_predictions_data.csv", z_pair_data[1][:max_rows], delimiter=",")
+
+    return 1
+
+def append_synthetic_background(variable_pair : np.ndarray) -> np.ndarray:
+    """
+    Append synthetic background samples to a variable pair array.
+
+    Arguments:
+    - variable_pair (np.ndarray): Array of shape (N, 2) representing the
+      variable pairs.
+
+    Returns:
+    - np.ndarray: Array of shape (2N, 2) with synthetic background samples
+      appended.
+    """
+    if variable_pair.ndim != 2 or variable_pair.shape[0] != 2:
+        raise ValueError("Input array must have shape (2, N)")
+    variable_pair_tuple = torch.from_numpy(variable_pair[0]).float(), torch.from_numpy(variable_pair[1]).float()
+    synthetic_background = _train_._create_synthetic_background(variable_pair_tuple)
+    nympy_background = np.array((synthetic_background[0].detach().numpy(), synthetic_background[1].detach().numpy()))
+    combined_array = np.concatenate((variable_pair, nympy_background), axis=1)
+
+    return combined_array
     
 def datasets_to_csv_files(
     h5_mc_files: list[Path] | list[str],
@@ -1165,63 +1206,73 @@ def datasets_to_csv_files(
       ``csv_path``.
     """
     csv_path = Path(csv_path)
+    mc_y_fields = ["pt", "eta", "phi", "truthType", "passid_Loose", "passiso_Loose_VarRad"]
+    data_y_fields = ["pt", "eta", "phi", "passid_Loose", "passiso_Loose_VarRad", "charge"]
     mc_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="truth",
-        y_field=["pt", "eta", "phi"],
+        y_field=mc_y_fields,
+        fallback_source="egammas",
     )
-    mc_type_dataset = _class_.H5EgammaDataset(
+    mc_atlas_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
-        y_field=["truthType", "passid_Loose", "passiso_Loose_VarRad", "pt", "eta", "phi"],
-    )
+        y_field=["pt", "eta", "phi", "charge"],
+    )    
     data_dataset = _class_.H5EgammaDataset(
         files=h5_data_files,
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
         y_source="egammas",
-        y_field=["pt", "eta", "phi", "passid_Loose", "passiso_Loose_VarRad"],
+        y_field=data_y_fields,
     )
     mc_loader = DataLoader(_misc_._TargetOnlyDataset(mc_dataset), batch_size=batch_size*4, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
-    type_loader = DataLoader(_misc_._TargetOnlyDataset(mc_type_dataset), batch_size=batch_size*4, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
     data_loader = DataLoader(_misc_._TargetOnlyDataset(data_dataset), batch_size=batch_size*4, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
+    mc_atlas_loader = DataLoader(_misc_._TargetOnlyDataset(mc_atlas_dataset), batch_size=batch_size*4, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
     mc_length = len(mc_loader)
-    type_length = len(type_loader)
     data_length = len(data_loader)
+    mc_atlas_length = len(mc_atlas_loader)
+    mc_varnum = len(mc_y_fields) + 4
+    data_varnum = len(data_y_fields)
 
-    mc_variables = [[], [], [], [], [], [], [], [], []]
-    data_variables = [[], [], [], [], []]
+    mc_variables = [[]] * mc_varnum
+    data_variables = [[]] * data_varnum
+
+    for i in range(mc_varnum):
+        mc_variables[i] = []
+    for i in range(data_varnum):
+        data_variables[i] = []
     
     for batch, target in enumerate(mc_loader):
-        for i in range(3):
+        for i in range(mc_varnum - 4):
             mc_variables[i].append(target[:, i].numpy())
         print(200*" ", end='\r')  # Clear the line
         print(f"MC loading batch {batch+1}/{mc_length}", end='\r')
 
-    for batch, target in enumerate(type_loader):
-        for i in range(6):
-            mc_variables[i+3].append(target[:, i].numpy())
+    for batch, target in enumerate(mc_atlas_loader):
+        for i in range(4):
+            mc_variables[i + mc_varnum - 4].append(target[:, i].numpy())
         print(200*" ", end='\r')  # Clear the line
-        print(f"MC type loading batch {batch+1}/{type_length}", end='\r')
+        print(f"MC Atlas loading batch {batch+1}/{mc_atlas_length}", end='\r')
 
-    for i in range(len(mc_variables)):
+    for i in range(mc_varnum):
         mc_variables[i] = np.concatenate(mc_variables[i])
 
     for batch, target in enumerate(data_loader):
-        for i in range(5):
+        for i in range(data_varnum):
             data_variables[i].append(target[:, i].numpy())
         print(200*" ", end='\r')  # Clear the line
         print(f"Data loading batch {batch+1}/{data_length}", end='\r')
     print(200*" ", end='\r') 
 
-    for i in range(len(data_variables)):
+    for i in range(data_varnum):
         data_variables[i] = np.concatenate(data_variables[i])
 
     name_list = ["pt", "eta", "phi", "type", "isolation"]
@@ -1267,8 +1318,8 @@ def datasets_to_csv_files(
     origin_truth_mc = np.concatenate(origin_truth_mc)
     print(200*" ", end='\r')
 
-    mc_variables_pair = [[], [], [], [], [], [], [], [], []]
-    data_variables_pair = [[], [], [], [], []]
+    mc_variables_pair = [[]] * mc_varnum
+    data_variables_pair = [[]] * data_varnum
 
     for i in range(len(mc_variables_pair)):
         mc_variables_pair[i] = electron_predictions_to_pair_predictions(mc_variables[i], mc_dataset, mc_pair_dataset)
@@ -1276,46 +1327,50 @@ def datasets_to_csv_files(
         data_variables_pair[i] = electron_predictions_to_pair_predictions(data_variables[i], data_dataset, data_pair_dataset)
 
     if synthetic_background:
-        mc_pt_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[0]).float()).detach().numpy()
-        mc_eta_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[1]).float()).detach().numpy()
-        mc_phi_truth = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[2]).float()).detach().numpy()
+        mc_pt_truth = append_synthetic_background(np.array(mc_variables_pair[0]).T)
+        mc_eta_truth = append_synthetic_background(np.array(mc_variables_pair[1]).T)
+        mc_phi_truth = append_synthetic_background(np.array(mc_variables_pair[2]).T)
 
-        mc_pt_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[6]).float()).detach().numpy()
-        mc_eta_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[7]).float()).detach().numpy()
-        mc_phi_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[8]).float()).detach().numpy()
+        mc_pt_atlas = append_synthetic_background(np.array(mc_variables_pair[6]).T)
+        mc_eta_atlas = append_synthetic_background(np.array(mc_variables_pair[7]).T)
+        mc_phi_atlas = append_synthetic_background(np.array(mc_variables_pair[8]).T)
 
-        data_pt_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[0]).float()).detach().numpy()
-        data_eta_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[1]).float()).detach().numpy()
-        data_phi_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[2]).float()).detach().numpy()
+        data_pt_atlas = append_synthetic_background(np.array(data_variables_pair[0]).T)
+        data_eta_atlas = append_synthetic_background(np.array(data_variables_pair[1]).T)
+        data_phi_atlas = append_synthetic_background(np.array(data_variables_pair[2]).T)
 
-        mc_type_atlas = _train_._create_synthetic_background(torch.from_numpy(mc_variables_pair[4]).float()).detach().numpy()
-        data_type_atlas = _train_._create_synthetic_background(torch.from_numpy(data_variables_pair[3]).float()).detach().numpy()
+        mc_type_atlas = append_synthetic_background(np.array(mc_variables_pair[4]).T)
+        mc_charge_atlas = append_synthetic_background(np.array(mc_variables_pair[9]).T)
+        data_type_atlas = append_synthetic_background(np.array(data_variables_pair[3]).T)
+        data_charge_atlas = append_synthetic_background(np.array(data_variables_pair[5]).T)
 
     else:
-        mc_pt_truth = mc_variables_pair[0]
-        mc_eta_truth = mc_variables_pair[1]
-        mc_phi_truth = mc_variables_pair[2]
+        mc_pt_truth = mc_variables_pair[0].T
+        mc_eta_truth = mc_variables_pair[1].T
+        mc_phi_truth = mc_variables_pair[2].T
 
-        mc_pt_atlas = mc_variables_pair[6]
-        mc_eta_atlas = mc_variables_pair[7]
-        mc_phi_atlas = mc_variables_pair[8]
+        mc_pt_atlas = mc_variables_pair[6].T
+        mc_eta_atlas = mc_variables_pair[7].T
+        mc_phi_atlas = mc_variables_pair[8].T
         
-        data_pt_atlas = data_variables_pair[0]
-        data_eta_atlas = data_variables_pair[1]
-        data_phi_atlas = data_variables_pair[2]
+        data_pt_atlas = data_variables_pair[0].T
+        data_eta_atlas = data_variables_pair[1].T
+        data_phi_atlas = data_variables_pair[2].T
 
-        mc_type_atlas = mc_variables_pair[4]
-        data_type_atlas = data_variables_pair[3]
+        mc_type_atlas = mc_variables_pair[4].T
+        mc_charge_atlas = mc_variables_pair[9].T
+        data_type_atlas = data_variables_pair[3].T
+        data_charge_atlas = data_variables_pair[5].T
     
-    z_mass_truth_mc = _misc_.compute_z_mass(mc_pt_truth[:, 0], mc_eta_truth[:, 0], mc_phi_truth[:, 0], mc_pt_truth[:, 1], mc_eta_truth[:, 1], mc_phi_truth[:, 1])
-    z_mass_atlas_mc = _misc_.compute_z_mass(mc_pt_atlas[:, 0], mc_eta_atlas[:, 0], mc_phi_atlas[:, 0], mc_pt_atlas[:, 1], mc_eta_atlas[:, 1], mc_phi_atlas[:, 1])
-    z_mass_atlas_data = _misc_.compute_z_mass(data_pt_atlas[:, 0], data_eta_atlas[:, 0], data_phi_atlas[:, 0], data_pt_atlas[:, 1], data_eta_atlas[:, 1], data_phi_atlas[:, 1])
+    z_mass_truth_mc = _misc_.compute_z_mass(mc_pt_truth[0], mc_eta_truth[0], mc_phi_truth[0], mc_pt_truth[1], mc_eta_truth[1], mc_phi_truth[1])
+    z_mass_atlas_mc = _misc_.compute_z_mass(mc_pt_atlas[0], mc_eta_atlas[0], mc_phi_atlas[0], mc_pt_atlas[1], mc_eta_atlas[1], mc_phi_atlas[1])
+    z_mass_atlas_data = _misc_.compute_z_mass(data_pt_atlas[0], data_eta_atlas[0], data_phi_atlas[0], data_pt_atlas[1], data_eta_atlas[1], data_phi_atlas[1])
 
-    origin_atlas_mc = (((mc_type_atlas[:, 0] == 1) & (mc_pt_atlas[:, 0]/1000.0 > 25.0)) | ((mc_type_atlas[:, 1] == 1) & (mc_pt_atlas[:, 1]/1000.0 > 25.0)))
-    origin_atlas_data = (((data_type_atlas[:, 0] == 1) & (data_pt_atlas[:, 0]/1000.0 > 25.0)) | ((data_type_atlas[:, 1] == 1) & (data_pt_atlas[:, 1]/1000.0 > 25.0)))
+    origin_atlas_mc = ((mc_type_atlas[0] == 1) & (mc_pt_atlas[0]/1000.0 > 10.0) & (mc_type_atlas[1] == 1) & (mc_pt_atlas[1]/1000.0 > 10.0) & (mc_charge_atlas[0] * mc_charge_atlas[1] == -1))
+    origin_atlas_data = ((data_type_atlas[0] == 1) & (data_pt_atlas[0]/1000.0 > 10.0) & (data_type_atlas[1] == 1) & (data_pt_atlas[1]/1000.0 > 10.0) & (data_charge_atlas[0] * data_charge_atlas[1] == -1))
 
     if synthetic_background:
-        origin_truth_mc = np.column_stack((origin_truth_mc, np.zeros_like(origin_truth_mc)))
+        origin_truth_mc = np.concatenate((origin_truth_mc, np.zeros_like(origin_truth_mc)))
 
     np.savetxt(csv_path / "origin_pair_truth_mc.csv", origin_truth_mc[:max_rows], delimiter=",")
     np.savetxt(csv_path / "origin_pair_atlas_mc.csv", origin_atlas_mc[:max_rows], delimiter=",")

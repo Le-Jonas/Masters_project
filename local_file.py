@@ -199,10 +199,10 @@ def _write(write_string):
             h5_files_data[train_size_data:],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            batch_size = 2048,
+            batch_size = 4096,
             num_workers = 7,
             pin_memory = False,
-            max_rows = 1_000_000,
+            max_rows = 1_500_000,
             model_type = "egamma",
             model_configs = model_configs,
             domain_input = True,
@@ -218,15 +218,16 @@ def _write(write_string):
             h5_files_data[train_size_data:],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            batch_size = 2048,
+            batch_size = 4096,
             num_workers = 7,
             pin_memory = False,
-            max_rows = 1_000_000,
+            max_rows = 1_500_000,
             model_type = "pair",
             model_configs = model_configs,
             npy_training = npy_training,
             domain_input = True,
             prediction_list = variables,
+            synthetic_background = True,
         )
     if write_string == "data_to_csv":
         data_loading.datasets_to_csv_files(
@@ -235,10 +236,11 @@ def _write(write_string):
             csv_path,
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            batch_size = 2048,
+            batch_size = 4096,
             num_workers = 7,
             pin_memory = False,
-            max_rows = 1_000_000,
+            max_rows = 1_500_000,
+            synthetic_background = True,
             )
     
     if write_string == "data_to_subset":
@@ -285,7 +287,7 @@ def _plot(write_string : str):
 
         N_pred_true, N_cut_true, N_pred_fit_mc, N_cut_fit_mc, N_pred_fit_data, N_cut_fit_data = plotting_funcs.create_pseudo_roc_curve(
             predictions_paths, atlas_mass_paths, atlas_origin_paths, origin_truth_path, z_mass_truth_path, plotting_path, 
-            save_namespace=save_namespace, bins = np.arange(54.75, 125.25, 0.5), n_total = 200, mc_signal_limit = 15_000)
+            save_namespace=save_namespace, bins = np.arange(54.75, 125.25, 0.5), n_total = 200)
 
     if write_string == "std_plot":
         base_string = f"C:/Users/jonas/{system_string}/Main/Masters_project"
@@ -553,8 +555,8 @@ if __name__ == "__main__":
     import optuna as opt
     import json
 
-    system_string = "Desktop/Masters" #Laptop path
-    #system_string = "Coding/Master" #Desktop path
+    #system_string = "Desktop/Masters" #Laptop path
+    system_string = "Coding/Master" #Desktop path
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
@@ -562,8 +564,9 @@ if __name__ == "__main__":
 
     time_start = time.perf_counter()
     #_write("model_to_csv")
+    _write("data_to_csv")
     #_train(10, save_model=True)
-    _plot("std_plot")
+    #_plot("std_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")
