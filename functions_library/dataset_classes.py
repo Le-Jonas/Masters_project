@@ -1510,8 +1510,6 @@ class NPYDataset(Dataset):
     Arguments:
     - library_path (str or Path): Directory containing the saved arrays and
       target CSVs.
-    - data_type (str): Saved subset name, such as ``"egammas"``. Pair mode
-      selects the ``"z_pairs"`` files.
 
     Keywords:
     - target_column (list of str or None): Target CSV columns to load; None
@@ -1530,7 +1528,6 @@ class NPYDataset(Dataset):
     def __init__(
         self,
         library_path: str | Path,
-        data_type: str,
         target_column: list[str] | None = None,
         event_length: int = 2,
         dataset_type: str = "all",
@@ -1541,15 +1538,13 @@ class NPYDataset(Dataset):
         library_path = Path(library_path)
         if not isinstance(z_pair, bool):
             raise TypeError("z_pair must be a boolean.")
-        if z_pair:
-            data_type = "z_pairs"
 
-        signal_npy_path = library_path / f"sig_input_{data_type}_subset.npy"
-        background_npy_path = library_path / f"bkg_input_{data_type}_subset.npy"
-        data_npy_path = library_path / f"data_input_{data_type}_subset.npy"
-        signal_csv_path = library_path / f"sig_target_{data_type}_subset.csv"
-        background_csv_path = library_path / f"bkg_target_{data_type}_subset.csv"
-        data_csv_path = library_path / f"data_target_{data_type}_subset.csv"
+        signal_npy_path = library_path / f"sig_input_subset.npy"
+        background_npy_path = library_path / f"bkg_input_subset.npy"
+        data_npy_path = library_path / f"data_input_subset.npy"
+        signal_csv_path = library_path / f"sig_target_subset.csv"
+        background_csv_path = library_path / f"bkg_target_subset.csv"
+        data_csv_path = library_path / f"data_target_subset.csv"
 
         signal_targets = np.genfromtxt(signal_csv_path, delimiter=',', names=True, dtype=np.float32, encoding='utf-8')
         background_targets = np.genfromtxt(background_csv_path, delimiter=',', names=True, dtype=np.float32, encoding='utf-8')

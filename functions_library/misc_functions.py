@@ -12,6 +12,21 @@ from .model_training import predict
 from .dataset_classes import H5EgammaDataset, ZPairDataset, H5EgammaDatasetWrapper
 
 
+def _particle_feature_name(particle_type: str) -> str:
+    feature_names = {
+        "electron": "egammas",
+        "muon": "muons",
+        "tau": "taus",
+    }
+    try:
+        return feature_names[particle_type]
+    except KeyError as error:
+        raise ValueError(
+            f"Invalid particle_type: {particle_type!r}. "
+            "Choose from 'electron', 'muon', or 'tau'."
+        ) from error
+
+
 class _FeatureOnlyDataset(Dataset):
     """Expose feature-only batched reads to DataLoader workers."""
 
@@ -227,7 +242,7 @@ def _selected_rows_for_files(h5_files : list[Path], mix_files : str | Path | lis
     return files, valid_rows
 
 
-def _find_predicted_Z_masses(files : list[str], models : dict[str, torch.nn.Module], device : torch.device, dataloader_kwargs : dict, valid_fields : dict, sample_size : int = 100_000) -> np.ndarray:
+def _find_predicted_Z_masses(files : list[str], models : dict[str, torch.nn.Module], device : torch.device, dataloader_kwargs : dict, valid_fields : dict, sample_size : int = 100_000, particle_type: str = "electron") -> np.ndarray:
     """
     Predict particle kinematics with separate models and calculate pair masses.
 
@@ -244,30 +259,42 @@ def _find_predicted_Z_masses(files : list[str], models : dict[str, torch.nn.Modu
     Keywords:
     - sample_size (int): Sample size used to estimate input normalization
       values. Default is 100,000.
+    - particle_type (str): Particle type to use. Default is ``"electron"``.
 
     Returns:
     - numpy.ndarray: Predicted invariant masses for the selected pairs.
     """
 
-    variables = [["pt", 6825], ["eta", 6826], ["phi", 6827], ["e", 6828]]
+    feature_name = _particle_feature_name(particle_type)
+
+    variables = ["pt", "eta", "phi", "e"]
     prediction_dict = {}
 
-    dataset_mean = H5EgammaDataset(files, exclude_features=["truth"], exclude_fields = {"egammas": ["truthOrigin", "truthType"]}, y_field = None)
+    dataset_mean = H5EgammaDataset(files, exclude_features=["truth"], exclude_fields={feature_name: ["truthOrigin", "truthType"]}, y_field=None)
     means, stds = compute_mean_std(dataset_mean, sample_size=sample_size, batch_size=dataloader_kwargs["batch_size"], num_workers=dataloader_kwargs["num_workers"], pin_memory=dataloader_kwargs["pin_memory"], persistent_workers=dataloader_kwargs["persistent_workers"])
+    feature_means, event_means = means
+    feature_stds, event_stds = stds
     dataset_mean.close()
 
-    parent_dataset = ZPairDataset(files, exclude_features=["truth"], exclude_fields = {"egammas": ["truthOrigin", "truthType"]}, y_source = "truth", fallback_source = "egammas", y_field = ["pt", "eta", "phi", "e"], valid_fields = valid_fields)
+    parent_dataset = ZPairDataset(files, exclude_features=["truth"], exclude_fields={feature_name: ["truthOrigin", "truthType"]}, y_source="truth", fallback_source=feature_name, y_field=["pt", "eta", "phi", "e"], valid_fields=valid_fields)
 
-    for (var, loc) in variables:
+    for var in variables:
         print(f"Predicting {var} for Z mass calculation...")
         if var not in models.keys():
             raise ValueError(f"Model for variable '{var}' is missing in the provided models dictionary.")
 
-        needed_means = np.concatenate(means[:loc], means[loc+1:])
-        needed_stds = np.concatenate(stds[:loc], stds[loc+1:])
-        dataset = H5EgammaDatasetWrapper(parent_dataset, exclude_fields = {"egammas": [var]}, y_field = var, y_source = "truth", fallback_source = "egammas", valid_fields = valid_fields)
+        loc = dataset_mean.fields.index(f"{feature_name}_{var}")
+        needed_means = torch.cat((feature_means[:loc], feature_means[loc + 1:]))
+        needed_stds = torch.cat((feature_stds[:loc], feature_stds[loc + 1:]))
+        dataset = H5EgammaDatasetWrapper(parent_dataset, exclude_fields={feature_name: [var]}, y_field=var, y_source="truth", fallback_source=feature_name, valid_fields=valid_fields)
         loader = DataLoader(dataset, **dataloader_kwargs)
-        prediction_dict[var] = predict(models[var], loader, device, means=needed_means, stds=needed_stds)
+        prediction_dict[var] = predict(
+            models[var],
+            loader,
+            device,
+            means=(needed_means, event_means),
+            stds=(needed_stds, event_stds),
+        )
 
     parent_dataset.close()
 
@@ -285,11 +312,12 @@ def _find_predicted_Z_masses(files : list[str], models : dict[str, torch.nn.Modu
 
 
 
-def _load_z_masses_from_files(z_masses_path : list[Path], dataloader_kwargs : dict, valid_fields : dict) -> tuple[np.ndarray]:
+def _load_z_masses_from_files(z_masses_path : list[Path], dataloader_kwargs : dict, valid_fields : dict, particle_type: str = "electron") -> tuple[np.ndarray]:
 
     target_only_dataloader_kwargs = dataloader_kwargs.copy() #I do not want to change the parent dict.
     target_only_dataloader_kwargs["batch_size"] = target_only_dataloader_kwargs["batch_size"] * 2
-    dataset = ZPairDataset(z_masses_path, exclude_features=["truth", "cells", "tracks"], y_source = "egammas", y_field = ["pt", "eta", "phi", "e"], valid_fields = valid_fields)
+    feature_name = _particle_feature_name(particle_type)
+    dataset = ZPairDataset(z_masses_path, exclude_features=["truth", "cells", "tracks"], y_source=feature_name, y_field=["pt", "eta", "phi", "e"], valid_fields=valid_fields)
     dataloader = DataLoader(_TargetOnlyDataset(dataset), **target_only_dataloader_kwargs)
 
     z_masses = []

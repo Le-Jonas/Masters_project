@@ -346,12 +346,13 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
                              gev_target: bool = False,
                              z_pid: tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
                              binary_value: int | None = None, 
-                             mask_model: torch.nn.Module | None = None, 
+                             use_mask: bool | None = None,
                              z_target: bool = False, 
                              domain_input: bool = False,
                              verbosity: int = 1,
                              domain: str = "bool",
-                             batch_numbers : tuple[int, int] = (0, 0)
+                             batch_numbers : tuple[int, int] = (0, 0),
+                             particle_type : str = "electron",
                              ) -> tuple:
     inputs, eventwise_features, targets, domain_targets = _tuple_unpack_to_device(data, device)
     means_i, means_e = means
@@ -372,7 +373,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         mean_t, std_t = _move_to_device(norm_target, device)
         mean_t, std_t = mean_t[4:], std_t[4:]
 
-    elif mask_model is not None:
+    if use_mask:
         if targets.ndim != 2 or targets.shape[-1] < 2:
             raise ValueError(
                 "mask_model requires at least two target columns: "
@@ -408,7 +409,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
 
         targets[z_mask_1] = targets[z_mask_1] * 1.0
         targets[z_mask_0] = targets[z_mask_0] * 0.0
-    elif (binary_value == 2) & (domain_targets is not None):
+    elif (binary_value in [2, 6]) & (domain_targets is not None):
         passid_loose = targets[:, 1]
         targets = targets[:, 0]
         targets = _prepare_binary_targets(targets, domain_targets, binary_value, domain = domain)
@@ -432,12 +433,14 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
     if norm_target and not z_pid[0]:
         print("using norm_target", end='\r')
         mean_t, std_t = _move_to_device(norm_target, device)
-        if mask_model is not None:
-            mean_t, std_t = mean_t[0], std_t[0]
+        if use_mask is not None:
+            mean_t, std_t = mean_t[:-1], std_t[:-1]
+            if mean_t.shape[-1] == 1:
+                mean_t, std_t = mean_t.reshape(-1), std_t.reshape(-1)
         targets = (targets - mean_t) / std_t
     if gev_target:
         targets /= 1000.0 
-        targets /= gev_multiplier #Scaling by 100 to make training stable.
+        targets /= gev_multiplier #Scaling by constant to make training stable - May change to energy in cells later.
     if targets.shape[-1] == 1:
         targets = targets.reshape(-1)
 
@@ -460,38 +463,32 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
             torch.column_stack((origin_inputs[:, 1], type_inputs[1], isolation_inputs[1])),
         )
 
-    elif mask_model is not None:
-        mask = _predict_mask(mask_model, inputs, eventwise_features)
-        if mask.sum() == 0:
+    if use_mask:
+        if particle_type == "electron":
             target_mask = _prepare_binary_targets(mask_targets, domain_targets, 2, domain = domain)
-            target_mask = target_mask.to(dtype=torch.bool)
-            if verbosity > 0 and batch_numbers[1] > 0:
-                print(200*" ", end='\r')  # Clear the line
-                print(f"Validation batch {batch_numbers[0]+1}/{batch_numbers[1]}: No valid samples from prediction, {target_mask.sum()} valid samples from truth", end='\r')
-            skip_batch = True
-
-        mask_targets = mask_targets[mask]
-        if domain_targets is not None:
-            domain_targets = domain_targets[mask]
-
-        target_mask = _prepare_binary_targets(mask_targets, domain_targets, 2, domain = domain)
+        elif particle_type == "muon":
+            target_mask = _prepare_binary_targets(mask_targets, domain_targets, 6, domain = domain)
+        elif particle_type == "tau":
+            raise NotImplementedError("Masking tau samples by type is not implemented yet.")
+        else:
+            raise ValueError(f"Invalid particle_type: {particle_type!r}.")
         target_mask = target_mask.to(dtype=torch.bool)
         if target_mask.sum() == 0:
             if verbosity > 0 and batch_numbers[1] > 0:
                 print(200*" ", end='\r')  # Clear the line
-                print(f"Validation batch {batch_numbers[0]+1}/{batch_numbers[1]}: No valid samples from truth, {mask.sum()} valid samples from prediction", end='\r')
+                print(f"Validation batch {batch_numbers[0]+1}/{batch_numbers[1]}: No valid samples from truth", end='\r')
             skip_batch = True
 
-        targets = targets[mask][target_mask]
+        targets = targets[target_mask]
 
         if domain_targets is not None:
             domain_targets = domain_targets[target_mask]
 
         if isinstance(inputs, tuple):
-            inputs = (inputs[0][mask][target_mask], inputs[1][mask][target_mask])
+            inputs = (inputs[0][target_mask], inputs[1][target_mask])
         else:
-            inputs = inputs[mask][target_mask]
-        eventwise_features = eventwise_features[mask][target_mask]
+            inputs = inputs[target_mask]
+        eventwise_features = eventwise_features[target_mask]
 
     return inputs, eventwise_features, targets, domain_targets, skip_batch
 
@@ -540,13 +537,14 @@ def train_model(
         discard_remainder : bool = True,
         periodic_save_interval : int | None = None,
         periodic_save_path : str | None = None,
-        mask_model : torch.nn.Module | None = None,
+        use_mask : bool | None = None,
         variance_target : torch.nn.Module | None = None,
         z_pid : tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
         verbosity : int = 1,
         epoch_callback : Callable[[int, float], None] | None = None,
         early_stopping : int | None = None,
         synthetic_background : bool = False,
+        particle_type : str = "electron",
 
     ) -> tuple[torch.nn.Module, list, list]:
     """
@@ -594,8 +592,8 @@ def train_model(
       interval of epochs when a save path is also set.
     - periodic_save_path (str or None): Path for periodic best-model
       checkpoints.
-    - mask_model (torch.nn.Module or None): Frozen model used to filter
-      predictions and targets during training.
+    - particle_type (str): The type of particle being trained on. Default is "electron".
+    - mask_model (bool or None): Whether to filter predictions and targets during training.
     - variance_target (torch.nn.Module or None): Frozen value model supplied
       to loss functions that estimate uncertainty around fixed predictions.
     - z_pid (tuple): ``(enabled, type_model, isolation_model)``; when enabled,
@@ -710,11 +708,8 @@ def train_model(
     stds_i, stds_e = _move_to_device(stds, device)
 
     binary_value = torch.as_tensor(binary_target, dtype=torch.float32, device=device) if binary_target is not False else None
-    if mask_model is not None:
-        mask_model.to(device)
-        mask_model.eval()
-        for parameter in mask_model.parameters():
-            parameter.requires_grad_(False)
+    if use_mask is not None:
+        use_mask = bool(use_mask)
 
     if variance_target is not None:
         variance_target.to(device)
@@ -728,7 +723,7 @@ def train_model(
         samples_seen = 0
         expected_batches = len(train_loader)
         for batch, data in enumerate(train_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, mask_model = mask_model, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches))
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type)
             if skip_batch:
                 continue
 
@@ -826,12 +821,13 @@ def train_model(
             domain=domain,
             z_target=z_target,
             norm_target=norm_target,
-            mask_model=mask_model,
+            use_mask=use_mask,
             variance_target=variance_target,
             z_pid=z_pid,
             verbosity=verbosity,
             gev_target=gev_target,
             synthetic_background=synthetic_background,
+            particle_type=particle_type
         )
 
         if not torch.isfinite(torch.tensor(val_loss)):
@@ -895,11 +891,12 @@ def validate_model(
         z_target : bool = False,
         norm_target : tuple | None = None,
         gev_target : bool = False,
-        mask_model : torch.nn.Module | None = None,
+        use_mask : bool = False,
         variance_target : torch.nn.Module | None = None,
         z_pid : tuple[bool, torch.nn.Module, torch.nn.Module] = (False, None, None),
         synthetic_background : bool = False,
-        verbosity : int = 1
+        verbosity : int = 1,
+        particle_type : str = "electron",
         ) -> float:
     """
     Evaluate the task and optional domain losses on a validation loader.
@@ -932,10 +929,10 @@ def validate_model(
     - norm_target (tuple or None): Target mean and standard deviation used
       for target normalization. Default is None.
     - gev_target (bool): Scale targets to the configured GeV training units.
-    - mask_model (torch.nn.Module or None): Frozen model used to filter
-      predictions and targets.
+    - use_mask (bool): Whether to use a mask to filter predictions and targets.
     - variance_target (torch.nn.Module or None): Frozen model providing fixed
       value predictions to variance loss functions.
+    - particle_type (str): The type of particle being validated. Default is "electron".
     - z_pid (tuple): Optional ``(enabled, type_model, isolation_model)``
       configuration used to construct pair inputs.
     - verbosity (int): Controls progress output.
@@ -972,7 +969,7 @@ def validate_model(
     with torch.no_grad():
         expected_batches = len(val_loader)
         for batch, data in enumerate(val_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, mask_model = mask_model, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches))
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type)
             if skip_batch:
                 continue
 
@@ -1139,7 +1136,7 @@ def compressed_training_function(
     exclude_fields : dict[str, list[str]] | None = None,
     y_source : str = "truth",
     y_field : str = "pt",
-    fallback_source : str | None = "egammas",
+    fallback_source : str | None = None,
     fallback_field : list[str] | None = None,
     valid_fields : dict[str, list[str]] | None = None,
     batch_size : int = 4096,
@@ -1173,6 +1170,7 @@ def compressed_training_function(
     early_stopping : int | None = None,
     muon_skip_particle_input_projection: bool = False,
     create_synthetic_background : bool = False,
+    particle_type : str = "electron",
 ) -> tuple[torch.nn.Module, list, list]:
     """
     Create datasets, loaders, models, and optimizer, then train the model.
@@ -1239,12 +1237,17 @@ def compressed_training_function(
       input projection weight(s) on AdamW instead of Muon. Default is True.
     - create_synthetic_background (bool): When True, create synthetic background
       samples by shuffling the lepton 2 particle features across the batch.
+    - particle_type (str): Particle type for the model. Default is "electron".
     Returns:
     - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
       The loss lists contain one average value per epoch.
     """
     if not isinstance(muon_skip_particle_input_projection, bool):
         raise TypeError("muon_skip_particle_input_projection must be a boolean.")
+
+    data_type = data_loading.particle_feature_name(particle_type)
+    if fallback_source is None:
+        fallback_source = data_type
 
     train_size_egam = int((1 - validation_split) * len(h5_files))
     train_size_data = int((1 - validation_split) * len(mix_files))
@@ -1261,25 +1264,25 @@ def compressed_training_function(
         exclude_features = "truth",
         #exclude_fields = valid_fields,
         y_source = "tracks",
-        fallback_source = "egammas",
+        fallback_source = data_type,
         y_field = None,
     )
 
-    means, stds = data_loading.load_means_stds(means_library_path, "egammas", exclude_features = exclude_features, exclude_fields = exclude_fields, dataset = mean_dataset)
+    means, stds = data_loading.load_means_stds(means_library_path, data_type, exclude_features = exclude_features, exclude_fields = exclude_fields, dataset = mean_dataset)
     #means, stds = misc_functions.compute_mean_std(mean_dataset, sample_size = 300_000, batch_size=batch_size, num_workers=num_workers, persistent_workers=persistent_workers, pin_memory=pin_memory)
 
     if norm_target:
         if z_target:
             norm_target = (55_000, 40_000) #Temporary solution for z_target means/stds.
         else:   
-            means_t, stds_t = data_loading.load_means_stds(means_library_path, "egammas", include_fields = {"egammas": y_field}, dataset = mean_dataset)
+            means_t, stds_t = data_loading.load_means_stds(means_library_path, data_type, include_fields = {data_type: y_field}, dataset = mean_dataset)
             norm_target = (means_t[0], stds_t[0])
             #norm_target = misc_functions.compute_target_mean_std(mean_dataset, sample_size = 1_000_000, batch_size=batch_size, num_workers=num_workers, persistent_workers=persistent_workers, pin_memory=pin_memory)
 
     if npy_training:
+
         train_dataset = dataset_classes.NPYDataset(
             npy_training,
-            "egammas",
             target_column = y_field,
             dataset_type = "training",
             z_pair = z_pair
@@ -1287,7 +1290,6 @@ def compressed_training_function(
 
         val_dataset = dataset_classes.NPYDataset(
             npy_training,
-            "egammas",
             target_column = y_field,
             dataset_type = "validation",
             z_pair = z_pair
@@ -1341,7 +1343,13 @@ def compressed_training_function(
         event_size = len(event_fields)
 
     if z_pid[0]:
-        from functions_library.models_dicts import model_kwargs_dict
+        if particle_type == "electron":
+            from functions_library.models_dicts import model_kwargs_dict_electron as model_kwargs_dict
+        elif particle_type == "muon":
+            from functions_library.models_dicts import model_kwargs_dict_muon as model_kwargs_dict
+        else:
+            from functions_library.models_dicts import model_kwargs_dict_tau as model_kwargs_dict
+
         type_model_kwargs = model_kwargs_dict["type"]
         isolation_model_kwargs = model_kwargs_dict["isolation"]
 
@@ -1378,8 +1386,14 @@ def compressed_training_function(
         model = use_old_model.to(device)
 
     if variance_target:
-        from functions_library.models_dicts import model_kwargs_dict
-        variance_model_kwargs = model_kwargs_dict["pt"]
+        if particle_type == "electron":
+            from functions_library.models_dicts import model_kwargs_dict_electron as model_kwargs_dict
+        elif particle_type == "muon":
+            from functions_library.models_dicts import model_kwargs_dict_muon as model_kwargs_dict
+        else:
+            from functions_library.models_dicts import model_kwargs_dict_tau as model_kwargs_dict
+
+        variance_model_kwargs = model_kwargs_dict["pt"] #Temporary solution which does not work if eta and phi models are created
         variance_model = neural_models.ParticleOriginNetwork(
             particle_size,
             event_size,
@@ -1388,22 +1402,6 @@ def compressed_training_function(
         variance_model.load_state_dict(torch.load(variance_target, map_location=device))
     else:
         variance_model = None
-
-
-
-    if use_mask is not False and use_mask is not None:
-        if not isinstance(use_mask, (str, bytes)):
-            raise TypeError("use_mask must be a checkpoint path or False.")
-        from functions_library.models_dicts import model_kwargs_dict
-        type_model_kwargs = model_kwargs_dict["type"]
-        mask_model = nn_model(
-            particle_size,
-            event_size,
-            **type_model_kwargs
-        ).to(device)
-        mask_model.load_state_dict(torch.load(use_mask, map_location=device))
-    else:
-        mask_model = None
 
     if domain_adversary:
         domain_adversary = neural_models.DomainAdversary(
@@ -1453,12 +1451,13 @@ def compressed_training_function(
                                            gev_target = gev_target,
                                            periodic_save_interval = periodic_save_interval,
                                            periodic_save_path = periodic_save_path,
-                                           mask_model = mask_model,
+                                           use_mask = use_mask,
                                            variance_target = variance_model,
                                            z_pid = (z_pid[0], type_model, isolation_model) if z_pid[0] else (False, None, None),
                                            verbosity = verbosity,
                                            epoch_callback = epoch_callback,
                                            early_stopping = early_stopping,
-                                           synthetic_background = create_synthetic_background
+                                           synthetic_background = create_synthetic_background,
+                                           particle_type = particle_type
                                            )
     return model, train_losses, val_losses, means, stds, norm_target

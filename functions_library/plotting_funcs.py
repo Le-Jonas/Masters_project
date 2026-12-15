@@ -29,7 +29,7 @@ def _get_truth_totals(predictions : ArrayLike, truth : ArrayLike, origin_atlas :
       per threshold.
     """
     if bins is not None and z_masses_truth is not None:
-        mass_in_range = (z_masses_truth / 1000 > bins[0]) & (z_masses_truth / 1000 < bins[-1])
+        mass_in_range = (z_masses_truth > bins[0]) & (z_masses_truth < bins[-1])
         truth = truth[mass_in_range]
         origin_atlas = origin_atlas[mass_in_range]
         predictions = predictions[mass_in_range]
@@ -126,7 +126,6 @@ def _get_totals_from_distribution(
     for i in range(n_total):
         predicted_labels = (predictions > prediction_values[i]).astype(bool)
         z_masses = data_masses[predicted_labels]
-        z_masses = z_masses / 1000
         data_size = len(z_masses)
         if data_size < 1000:
             t += 1
@@ -247,7 +246,7 @@ def _get_cut_totals_from_distribution(
 
 
     z_masses_mc = mc_truth_masses[mc_origin] #mc_masses[mc_origin]
-    z_masses_mc = z_masses_mc / 1000
+    z_masses_mc = z_masses_mc
 
     fit_exclusion_mask = (z_masses_mc > bins[0]) & (z_masses_mc < bins[-1])
     z_masses_mc = z_masses_mc[fit_exclusion_mask]
@@ -270,7 +269,7 @@ def _get_cut_totals_from_distribution(
     N_fp_mc = (1 - signal_strength) * mc_fit_size
 
     z_masses_data = data_masses[data_origin] #Data does not have known masses. Perhaps predicted masses better than atlas masses?
-    z_masses_data = z_masses_data / 1000
+    z_masses_data = z_masses_data
     data_size = len(z_masses_data)
 
     fit_exclusion_mask = (z_masses_data > bins[0]) & (z_masses_data < bins[-1])
@@ -320,7 +319,7 @@ def create_pseudo_roc_curve(
     mc_origin_truth_path : str | Path,
     mc_mass_truth_path : str | Path,
     plotting_path : str | Path,
-    bins : int | list[float] = 100,
+    bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
     n_total : int = 200,
     save_namespace : list[str] | list[None] = [None, None],
     template_z_masses_path : tuple[str] | tuple[Path] | None = None,
@@ -382,9 +381,9 @@ def create_pseudo_roc_curve(
     if template_z_masses_path:
         print(f"Histogramming the predicted Z masses for precomputed MC files...")
         temp_z_masses = np.loadtxt(template_z_masses_path[0], max_rows=1_000_000)
-        sig_z_mass_hist, _ = np.histogram(temp_z_masses / 1000, bins=bins)
+        sig_z_mass_hist, _ = np.histogram(temp_z_masses, bins=bins)
         temp_z_masses = np.loadtxt(template_z_masses_path[1], max_rows=1_000_000)
-        bkg_z_mass_hist, _ = np.histogram(temp_z_masses / 1000, bins=bins)
+        bkg_z_mass_hist, _ = np.histogram(temp_z_masses, bins=bins)
     else:
         sig_z_mass_hist, bkg_z_mass_hist = None, None
 
@@ -567,8 +566,8 @@ def get_std_plot(
     predictions_data = np.loadtxt(predictions[1], delimiter=',', dtype=float)
     std_predictions_mc = np.loadtxt(std_predictions[0], delimiter=',', dtype=float)
     std_predictions_data = np.loadtxt(std_predictions[1], delimiter=',', dtype=float)
-    truth_mc = np.loadtxt(truth[0], delimiter=',', dtype=float) / 1000.0
-    truth_data = np.loadtxt(truth[1], delimiter=',', dtype=float) / 1000.0
+    truth_mc = np.loadtxt(truth[0], delimiter=',', dtype=float)
+    truth_data = np.loadtxt(truth[1], delimiter=',', dtype=float)
     truth_origin_mc = np.loadtxt(truth_origin[0], delimiter=',', dtype=float) > 0.5
     truth_origin_data = np.loadtxt(truth_origin[1], delimiter=',', dtype=float) > 0.5
 

@@ -741,7 +741,8 @@ def models_to_csv_files(models_path : Path | str,
                         npy_training : bool | str = False,
                         means_path : Path | str = "./means_library",
                         prediction_list : list[str] | list[None] = [None],
-                        synthetic_background : bool = False
+                        synthetic_background : bool = False,
+                        particle_type : str = "electron"
                         ) -> None:
     """
     Run saved models on MC and data datasets and save predictions as CSVs.
@@ -784,6 +785,7 @@ def models_to_csv_files(models_path : Path | str,
     models_path = Path(models_path)
     csv_path = Path(csv_path)
     means_path = Path(means_path)
+    data_type = _misc_._particle_feature_name(particle_type)
 
     if (not means or not stds):
         means_dataset = _class_.H5EgammaDataset(
@@ -795,21 +797,19 @@ def models_to_csv_files(models_path : Path | str,
                         y_source = "tracks",
                         y_field = None,
                     )
-        means, stds = load_means_stds(means_path, "egammas", exclude_features=["truth"], exclude_fields=exclude_fields, dataset=means_dataset)
+        means, stds = load_means_stds(means_path, data_type, exclude_features=["truth"], exclude_fields=exclude_fields, dataset=means_dataset)
         #means, stds = _misc_.compute_mean_std(means_dataset, sample_size = 300_000, batch_size=batch_size, num_workers=num_workers, pin_memory=pin_memory)
         means_dataset.close()
 
     if npy_training:
         mc_dataset = _class_.NPYDataset(
             npy_training,
-            "egammas",
             target_column = None,
             dataset_type = "validation",
             source = "mc"
         )
         data_dataset = _class_.NPYDataset(
             npy_training,
-            "egammas",
             target_column = None,
             dataset_type = "validation",
             source = "data"
@@ -831,7 +831,7 @@ def models_to_csv_files(models_path : Path | str,
             exclude_features=["truth"],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            y_source = "egammas",
+            y_source = data_type,
             y_field = ["eta", "phi"],
         )
 
@@ -840,7 +840,7 @@ def models_to_csv_files(models_path : Path | str,
             exclude_features=["truth"],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            y_source = "egammas",
+            y_source = data_type,
             y_field = None
         )
         pair_data_dataset = _class_.ZPairDataset(
@@ -848,7 +848,7 @@ def models_to_csv_files(models_path : Path | str,
             exclude_features=["truth"],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            y_source = "egammas",
+            y_source = data_type,
             y_field = None
         )
 
@@ -861,7 +861,7 @@ def models_to_csv_files(models_path : Path | str,
             exclude_features=["truth"],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            y_source = "egammas",
+            y_source = data_type,
             y_field = ["z0", "sig_z0"],
         )
         
@@ -870,7 +870,7 @@ def models_to_csv_files(models_path : Path | str,
             exclude_features=["truth"],
             exclude_fields = exclude_fields,
             valid_fields = valid_fields,
-            y_source = "egammas",
+            y_source = data_type,
             y_field = ["z0", "sig_z0"],
         )
 
@@ -887,8 +887,13 @@ def models_to_csv_files(models_path : Path | str,
     for model_str in models_path.glob("*.pth"):
         name = model_str.stem
         name_parts = name.split("_")
+        prediction_name = (
+            f"{name_parts[-2]}_{name_parts[-1]}"
+            if name_parts[-1] == "logvar"
+            else name_parts[-1]
+        )
 
-        if name_parts[-1] not in prediction_list:
+        if prediction_name not in prediction_list and name_parts[-1] not in prediction_list:
             continue
 
         if (name_parts[1] == "pair" and model_type == "egamma"):
@@ -901,13 +906,9 @@ def models_to_csv_files(models_path : Path | str,
             print(f"Skipping model {name} because it is a non-normal model.")
             continue
 
-        csv_mc_file = csv_path / f"{name_parts[-1]}_{model_type}_predictions_mc.csv"
-        csv_data_file = csv_path / f"{name_parts[-1]}_{model_type}_predictions_data.csv"
-
-        if name_parts[-1] != "logvar":
-            model_kwargs = model_kwargs_dict[name_parts[-1]]
-        else:
-            model_kwargs = model_kwargs_dict[name_parts[-2] + "_logvar"]
+        csv_mc_file = csv_path / f"{prediction_name}_{model_type}_predictions_mc.csv"
+        csv_data_file = csv_path / f"{prediction_name}_{model_type}_predictions_data.csv"
+        model_kwargs = model_kwargs_dict[prediction_name]
 
         print(f"Processing model: {model_str.name}")
         if model_type == "egamma":
@@ -932,7 +933,7 @@ def models_to_csv_files(models_path : Path | str,
         model.eval()
 
         try:
-            config_tuple = model_configs[name_parts[-1]]
+            config_tuple = model_configs[prediction_name]
             norm_target, gev_target = config_tuple
         except KeyError:
             norm_target, gev_target = False, False
@@ -944,14 +945,14 @@ def models_to_csv_files(models_path : Path | str,
             csv_mc_file = csv_path / f"{name_parts[-2]}_{name_parts[-1]}_{model_type}_predictions_mc.csv"
             csv_data_file = csv_path / f"{name_parts[-2]}_{name_parts[-1]}_{model_type}_predictions_data.csv"
 
-        if (norm_target and name_parts[-1] not in ["z", "origin"]):
+        if (norm_target and prediction_name not in ["z", "origin"]):
             means_dataset = _class_.H5EgammaDataset(
                             files=h5_egam_files[0],
                             exclude_features=["truth"],
                             y_source = "tracks",
                             y_field = None,
                         )
-            means_t, stds_t = load_means_stds(means_path, "egammas", include_fields={"egammas": [name_parts[-1]]}, dataset=means_dataset)
+            means_t, stds_t = load_means_stds(means_path, data_type, include_fields={data_type: [prediction_name]}, dataset=means_dataset)
             norm_target = (means_t[0], stds_t[0])
         elif norm_target and name_parts[-1] == "z":
             norm_target = (55_000, 40_000) #Temporary z_target solution
@@ -976,7 +977,7 @@ def models_to_csv_files(models_path : Path | str,
                             y_source = "tracks",
                             y_field = None,
                         )
-            means_t, stds_t = load_means_stds(means_path, "egammas", include_fields={"egammas": ["z0", "sig_z0"]}, dataset=means_dataset)
+            means_t, stds_t = load_means_stds(means_path, data_type, include_fields={data_type: ["z0", "sig_z0"]}, dataset=means_dataset)
             means_t, stds_t = means_t[0], stds_t[0]
 
             mc_loader = DataLoader(mc_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
@@ -1020,10 +1021,10 @@ def models_to_csv_files(models_path : Path | str,
             eventwise_mc = (np.concatenate(eventwise_mc) - means_e) / stds_e
             eventwise_data = (np.concatenate(eventwise_data) - means_e) / stds_e
 
-            type_paired_predictions_mc = np.loadtxt("./csv_library/type_paired_predictions_mc.csv", delimiter=",") / 8.0
-            isolation_paired_predictions_mc = np.loadtxt("./csv_library/isolation_paired_predictions_mc.csv", delimiter=",") / 8.0
-            type_paired_predictions_data = np.loadtxt("./csv_library/type_paired_predictions_data.csv", delimiter=",") / 8.0
-            isolation_paired_predictions_data = np.loadtxt("./csv_library/isolation_paired_predictions_data.csv", delimiter=",") / 8.0
+            type_paired_predictions_mc = np.loadtxt(csv_path / "type_paired_predictions_mc.csv", delimiter=",") / 5.0
+            isolation_paired_predictions_mc = np.loadtxt(csv_path / "isolation_paired_predictions_mc.csv", delimiter=",") / 5.0
+            type_paired_predictions_data = np.loadtxt(csv_path / "type_paired_predictions_data.csv", delimiter=",") / 5.0
+            isolation_paired_predictions_data = np.loadtxt(csv_path / "isolation_paired_predictions_data.csv", delimiter=",") / 5.0
 
             if mc_targets.shape[0] != type_paired_predictions_mc.shape[0]:
                 mc_targets = mc_targets[:type_paired_predictions_mc.shape[0]]
@@ -1180,6 +1181,7 @@ def datasets_to_csv_files(
     num_workers: int = 4,
     pin_memory: bool = False,
     synthetic_background: bool = False,
+    particle_type: str = "electron",
 ) -> None:
     """
     Export MC and data kinematic, identification, isolation, origin, and
@@ -1208,6 +1210,7 @@ def datasets_to_csv_files(
     csv_path = Path(csv_path)
     mc_y_fields = ["pt", "eta", "phi", "truthType", "passid_Loose", "passiso_Loose_VarRad"]
     data_y_fields = ["pt", "eta", "phi", "passid_Loose", "passiso_Loose_VarRad", "charge"]
+    data_type = _misc_._particle_feature_name(particle_type)
     mc_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
@@ -1215,14 +1218,14 @@ def datasets_to_csv_files(
         valid_fields=valid_fields,
         y_source="truth",
         y_field=mc_y_fields,
-        fallback_source="egammas",
+        fallback_source=data_type,
     )
     mc_atlas_dataset = _class_.H5EgammaDataset(
         files=h5_mc_files,
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
-        y_source="egammas",
+        y_source=data_type,
         y_field=["pt", "eta", "phi", "charge"],
     )    
     data_dataset = _class_.H5EgammaDataset(
@@ -1230,7 +1233,7 @@ def datasets_to_csv_files(
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
-        y_source="egammas",
+        y_source=data_type,
         y_field=data_y_fields,
     )
     mc_loader = DataLoader(_misc_._TargetOnlyDataset(mc_dataset), batch_size=batch_size*4, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
@@ -1294,7 +1297,7 @@ def datasets_to_csv_files(
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
-        y_source="egammas",
+        y_source=data_type,
         y_field=["truthOrigin"],
     )
     data_pair_dataset = _class_.ZPairDataset(
@@ -1302,7 +1305,7 @@ def datasets_to_csv_files(
         exclude_features=["truth", "cells", "tracks"],
         exclude_fields=exclude_fields,
         valid_fields=valid_fields,
-        y_source="egammas",
+        y_source=data_type,
         y_field=["passid_Loose"],
     )
 
@@ -1401,7 +1404,7 @@ def save_data_subset(
     sample_size: int = 20_000,
     y_source: str = "truth",
     y_field: str | None = None,
-    fallback_source: str | None = "egammas",
+    fallback_source: str | None = None,
     fallback_field: str | None = None,
     exclude_features: list[str] | None = None,
     exclude_fields: dict[str, bool] | None = None,
@@ -1411,6 +1414,7 @@ def save_data_subset(
     verbosity : int = 1,
     *,
     z_pair: bool = False,
+    particle_type: str = "electron",
 ) -> int:
     """
     Save up to ``sample_size`` selected HDF5 samples as feature and target
@@ -1429,7 +1433,7 @@ def save_data_subset(
     - y_field (str, list of str, or None): Target field(s), or None for no
       target columns. Default is None.
     - fallback_source (str or None): Optional fallback target source.
-      Default is ``"egammas"``.
+      Defaults to the feature group selected by ``particle_type``.
     - fallback_field (str, list of str, or None): Position-matched fallback
       target field(s).
     - exclude_features (list of str or None): Feature groups to omit.
@@ -1442,7 +1446,9 @@ def save_data_subset(
       be selected.
     - verbosity (int): Controls progress output. Default is 1.
     - z_pair (bool): Save lepton pairs from a ZPairDataset instead of individual
-      particles. Pair outputs use the ``z_pairs`` filename suffix.
+      particles.
+    - particle_type (str): Particle type used to choose the default fallback
+      source. Default is ``"electron"``.
 
     Returns:
     - int: Returns 1 upon successful completion.
@@ -1451,9 +1457,11 @@ def save_data_subset(
 
     if not isinstance(z_pair, bool):
         raise TypeError("z_pair must be a boolean.")
-    data_type = "z_pairs" if z_pair else "egammas"
-    data_path = npy_file_path / f"{data_name}_input_{data_type}_subset.npy"
-    target_path = npy_file_path / f"{data_name}_target_{data_type}_subset.csv"
+    if fallback_source is None:
+        fallback_source = _misc_._particle_feature_name(particle_type)
+
+    data_path = npy_file_path / f"{data_name}_input_subset.npy"
+    target_path = npy_file_path / f"{data_name}_target_subset.csv"
 
     if not npy_file_path.exists():
         npy_file_path.mkdir(parents=True, exist_ok=True)
