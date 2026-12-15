@@ -15,7 +15,7 @@ def _test(test_length: int):
     persistent_workers = True
     model_kwargs = {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 8], "event_hidden_sizes" : [64, 64, 16, 4], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1}
     valid_fields = {data_type: ["pt", "eta", "phi", "e", "truthOrigin", "truthType", "passid_VeryLoose", "passid_Loose", "passid_Medium", "passid_Tight", "passiso_Loose_VarRad"], "truth": ["pt", "eta", "phi"]}
-    mask_model_path = f"./{particle_type}_library/models_library/model_type.pth"
+    use_mask = True
     mixed_target_loss_weight = 0.80
 
     test_dataset = dataset_classes.H5EgammaDataset(
@@ -48,13 +48,6 @@ def _test(test_length: int):
         **model_kwargs
     ).to(device)
 
-    mask_model = neural_models.ParticleOriginNetwork(
-        particle_size,
-        event_size,
-        **model_kwargs
-    ).to(device)
-    mask_model.load_state_dict(torch.load(mask_model_path, map_location=device))
-
     loss_function = training_classes.LogCoshLoss().to(device)
     optimizer = torch.optim.Adam(model.parameters())
 
@@ -66,10 +59,6 @@ def _test(test_length: int):
 
     means_i, means_e = model_training._move_to_device(means, device)
     stds_i, stds_e = model_training._move_to_device(stds, device)
-
-    mask_model.eval()
-    for parameter in mask_model.parameters():
-        parameter.requires_grad_(False)
 
     print(f"Warming up the loader and data files {test_length} batches")
     for batch, data in enumerate(test_loader):
@@ -87,7 +76,7 @@ def _test(test_length: int):
     print(f"Starting time evaluation of loading and preprocessing for {test_length} batches")
     time_start = time.perf_counter()
     for batch, data in enumerate(test_loader):
-        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True, particle_type=particle_type)
+        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), use_mask=use_mask, verbosity=0, domain_input=True, particle_type=particle_type)
         if batch >= test_length:
             break
     time_end = time.perf_counter()
@@ -98,7 +87,7 @@ def _test(test_length: int):
     running_loss = 0.0
     samples_seen = 0
     for batch, data in enumerate(test_loader):
-        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), mask_model=mask_model, verbosity=0, domain_input=True, particle_type=particle_type)
+        inputs, eventwise_features, targets, domain_targets, _ = model_training._prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), use_mask=use_mask, verbosity=0, domain_input=True, particle_type=particle_type)
         optimizer.zero_grad()
         outputs = model_training._call_with_inputs(model, inputs, eventwise_features)
         targets = targets.to(dtype=outputs.dtype)
@@ -598,19 +587,19 @@ if __name__ == "__main__":
     else:
         raise ValueError("Invalid particle type. Choose from 'electron', 'muon', or 'tau'.")
 
-    system_string = "Desktop/Masters" #Laptop path
-    #system_string = "Coding/Master" #Desktop path
+    #system_string = "Desktop/Masters" #Laptop path
+    system_string = "Coding/Master" #Desktop path
 
     npy_training = None #f"./{particle_type}_library/subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
-    variables = ["type", "isolation", "pt", "pt_logvar", "origin"]
+    variables = ["origin"]
 
     time_start = time.perf_counter()
     #_write("model_to_csv")
     #_write("data_to_csv")
     #_train(10, save_model=True)
-    _plot("4_peak_plot")
-    #_test(100)
+    #_plot("4_peak_plot")
+    _test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")
     time_end = time.perf_counter()
