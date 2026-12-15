@@ -11,6 +11,100 @@ import time
 from numpy.lib.recfunctions import structured_to_unstructured
 
 
+def _field_names(data: h5py.Dataset | h5py.Group | np.ndarray | np.void | dict) -> list[str]:
+    if isinstance(data, h5py.Group):
+        non_datasets = [
+            name for name, value in data.items()
+            if not isinstance(value, h5py.Dataset)
+        ]
+        if non_datasets:
+            raise TypeError(
+                f"HDF5 feature group {data.name!r} must contain datasets only; "
+                f"found non-dataset entries: {non_datasets}"
+            )
+        return list(data.keys())
+    if isinstance(data, dict):
+        return list(data.keys())
+    return list(data.dtype.names or ())
+
+
+def _feature_length(feature: h5py.Dataset | h5py.Group) -> int:
+    if isinstance(feature, h5py.Group):
+        names = _field_names(feature)
+        if not names:
+            raise ValueError(f"HDF5 feature group {feature.name!r} contains no fields.")
+        lengths = {name: len(feature[name]) for name in names}
+        if len(set(lengths.values())) != 1:
+            raise ValueError(
+                f"Fields in HDF5 feature group {feature.name!r} have different "
+                f"row counts: {lengths}"
+            )
+        return next(iter(lengths.values()))
+    return len(feature)
+
+
+def _field_width(feature: h5py.Dataset | h5py.Group, field: str) -> int:
+    if isinstance(feature, h5py.Group):
+        return int(np.prod(feature[field].shape[1:] or (1,)))
+    row_width = int(np.prod(feature.shape[1:] or (1,)))
+    field_shape = feature.dtype.fields[field][0].shape or (1,)
+    return row_width * int(np.prod(field_shape))
+
+
+def _read_feature_rows(
+    feature: h5py.Dataset | h5py.Group,
+    indices: int | slice | ArrayLike,
+) -> np.ndarray | dict[str, np.ndarray]:
+    if isinstance(feature, h5py.Group):
+        return {name: feature[name][indices] for name in _field_names(feature)}
+    return feature[indices]
+
+
+def _take_feature_rows(
+    rows: np.ndarray | dict[str, np.ndarray],
+    indices: int | ArrayLike,
+) -> np.ndarray | dict[str, np.ndarray]:
+    if isinstance(rows, dict):
+        return {name: values[indices] for name, values in rows.items()}
+    return rows[indices]
+
+
+def _concatenate_feature_rows(
+    blocks: list[np.ndarray | dict[str, np.ndarray]],
+) -> np.ndarray | dict[str, np.ndarray]:
+    if blocks and isinstance(blocks[0], dict):
+        return {
+            name: np.concatenate([block[name] for block in blocks])
+            for name in blocks[0]
+        }
+    return np.concatenate(blocks)
+
+
+def _row_count(rows: np.ndarray | dict[str, np.ndarray]) -> int:
+    if isinstance(rows, dict):
+        if not rows:
+            return 0
+        first_values = next(iter(rows.values()))
+        return len(first_values) if np.ndim(first_values) else 1
+    return len(rows)
+
+
+def _event_count_field(field_names: list[str]) -> str:
+    for field in ("nEgammas", "nMuons", "nTaus"):
+        if field in field_names:
+            return field
+    if field_names:
+        return field_names[0]
+    raise ValueError("The eventwise data contains no fields.")
+
+
+def _event_start_field(field_names: list[str]) -> str | None:
+    for field in ("firstEgammaIndex", "firstMuonIndex", "firstTauIndex"):
+        if field in field_names:
+            return field
+    return None
+
+
 
 def _normalize_feature_fields(
     feature_fields: dict[str, list[str]] | None,
@@ -50,7 +144,7 @@ def _resolve_target_source_and_fields(
 
     source_fields = {
         source: (
-            h5_file[source].dtype.names
+            _field_names(h5_file[source])
             if source and source in h5_file
             else ()
         )
@@ -127,7 +221,7 @@ def _scan_h5_file_rows(
     - np.ndarray: An array of valid row indices.
     """
     with h5py.File(path, "r") as h5_file:
-        lengths = {name: len(h5_file[name]) for name in feature_names}
+        lengths = {name: _feature_length(h5_file[name]) for name in feature_names}
         if len(set(lengths.values())) != 1:
             raise ValueError(f"Event data not aligned in {path}")
         _resolve_target_source_and_fields(
@@ -137,7 +231,7 @@ def _scan_h5_file_rows(
         for feature_name, fields in (valid_fields or {}).items():
             if feature_name not in h5_file:
                 continue
-            available_fields = h5_file[feature_name].dtype.names
+            available_fields = _field_names(h5_file[feature_name])
             for field in fields:
                 if field not in available_fields:
                     continue
@@ -184,25 +278,15 @@ def _build_file_pair_indices(
     """
     with h5py.File(path, "r") as h5_file:
         eventwise = h5_file["eventwise"]
-        field_names = eventwise.dtype.names
-        count_field = (
-            "nEgammas" if "nEgammas" in field_names
-            else "nMuons" if "nMuons" in field_names
-            else "nTaus" if "nTaus" in field_names
-            else field_names[0]
-        )
+        field_names = _field_names(eventwise)
+        count_field = _event_count_field(field_names)
         counts = np.asarray(eventwise[count_field][:], dtype=np.int64)
-        start_field = (
-            "firstEgammaIndex" if "firstEgammaIndex" in field_names
-            else "firstMuonIndex" if "firstMuonIndex" in field_names
-            else "firstTauIndex" if "firstTauIndex" in field_names
-            else None
-        )
+        start_field = _event_start_field(field_names)
         if start_field is None:
             starts = np.concatenate(([0], np.cumsum(counts[:-1], dtype=np.int64)))
         else:
             starts = np.asarray(eventwise[start_field][:], dtype=np.int64)
-            row_count = len(h5_file[feature_name])
+            row_count = _feature_length(h5_file[feature_name])
             if starts.size and starts[0] != 0:
                 shifted = starts - starts[0]
                 if shifted[-1] + counts[-1] == row_count and np.all(
@@ -387,22 +471,20 @@ class H5EgammaDataset(Dataset):
             self._field_names = {}
             self._field_widths = {}
             for feature in self.features:
-                field_names = self._selected_field_names(feature, h5_file[feature].dtype.names)
+                field_names = self._selected_field_names(
+                    feature, _field_names(h5_file[feature])
+                )
                 self._field_names[feature] = list(field_names)
-                row_width = int(np.prod(h5_file[feature].shape[1:] or (1,)))
                 self._field_widths[feature] = {
-                    name: row_width * int(np.prod(h5_file[feature].dtype.fields[name][0].shape or (1,)))
+                    name: _field_width(h5_file[feature], name)
                     for name in field_names
                 }
 
             self._field_names["eventwise"] = self._selected_field_names(
-                "eventwise", h5_file["eventwise"].dtype.names
+                "eventwise", _field_names(h5_file["eventwise"])
             )
-            eventwise_width = int(np.prod(h5_file["eventwise"].shape[1:] or (1,)))
             self._field_widths["eventwise"] = {
-                name: eventwise_width * int(
-                    np.prod(h5_file["eventwise"].dtype.fields[name][0].shape or (1,))
-                )
+                name: _field_width(h5_file["eventwise"], name)
                 for name in self._field_names["eventwise"]
             }
 
@@ -413,15 +495,14 @@ class H5EgammaDataset(Dataset):
                 for feature in [*self.features, "eventwise"]:
                     if feature not in h5_file:
                         continue
-                    for name in h5_file[feature].dtype.names:
+                    for name in _field_names(h5_file[feature]):
                         if name in self._field_names[feature]:
                             continue
                         if name not in self._selected_field_names(feature, [name]):
                             continue
                         self._field_names[feature].append(name)
-                        self._field_widths[feature][name] = int(
-                            np.prod(h5_file[feature].shape[1:] or (1,))
-                            * np.prod(h5_file[feature].dtype.fields[name][0].shape or (1,))
+                        self._field_widths[feature][name] = _field_width(
+                            h5_file[feature], name
                         )
 
         self.fields = []
@@ -657,7 +738,9 @@ class H5EgammaDataset(Dataset):
         return np.stack(values, axis=-1)
 
     #Converts a structured row to a flat array using the same field selection as the header.
-    def _structured_to_array(self, rows : np.ndarray, feature_name : str) -> np.ndarray:
+    def _structured_to_array(
+        self, rows: np.ndarray | np.void | dict[str, np.ndarray], feature_name: str
+    ) -> np.ndarray:
         """
         Convert a structured row to a flat array using the same field selection as the header. This method retrieves the values of the specified fields from the structured rows and concatenates them into a single flat array.
 
@@ -668,16 +751,21 @@ class H5EgammaDataset(Dataset):
         Returns:
         - numpy.ndarray: A flat array containing the values of the specified fields from the structured rows.
         """
-        names = self._field_names.get(feature_name, self._selected_field_names(feature_name, rows.dtype.names))
+        available_names = _field_names(rows)
+        names = self._field_names.get(
+            feature_name, self._selected_field_names(feature_name, available_names)
+        )
         values = []
         for name in names:
-            if name in rows.dtype.names:
+            if name in available_names:
                 values.append(np.asarray(rows[name], dtype=np.float32).reshape(-1))
             else:
                 values.append(np.full(self._field_widths[feature_name][name], np.nan, dtype=np.float32))
         return np.concatenate(values) if values else np.empty(0, dtype=np.float32)
 
-    def _eventwise_feature_matrix(self, eventwise : np.ndarray) -> np.ndarray:
+    def _eventwise_feature_matrix(
+        self, eventwise: np.ndarray | dict[str, np.ndarray]
+    ) -> np.ndarray:
         """
         Create a feature matrix from the eventwise data. This method retrieves the values of the specified eventwise fields and concatenates them into a single feature matrix.
 
@@ -687,16 +775,21 @@ class H5EgammaDataset(Dataset):
         Returns:
         - numpy.ndarray: A feature matrix containing the values of the specified eventwise fields.
         """
-        names = self._field_names.get("eventwise", self._selected_field_names("eventwise", eventwise.dtype.names))
+        available_names = _field_names(eventwise)
+        row_count = _row_count(eventwise)
+        names = self._field_names.get(
+            "eventwise",
+            self._selected_field_names("eventwise", available_names),
+        )
         if not names:
-            return np.empty((len(eventwise), 0), dtype=np.float32)
+            return np.empty((row_count, 0), dtype=np.float32)
         return np.concatenate(
             [
                 (
-                    np.asarray(eventwise[name], dtype=np.float32).reshape(len(eventwise), -1)
-                    if name in eventwise.dtype.names
+                    np.asarray(eventwise[name], dtype=np.float32).reshape(row_count, -1)
+                    if name in available_names
                     else np.full(
-                        (len(eventwise), self._field_widths["eventwise"][name]),
+                        (row_count, self._field_widths["eventwise"][name]),
                         np.nan,
                         dtype=np.float32,
                     )
@@ -706,7 +799,11 @@ class H5EgammaDataset(Dataset):
             axis=1,
         )
 
-    def _eventwise_first_indices(self, eventwise : np.ndarray, row_count : int | None = None) -> np.ndarray:
+    def _eventwise_first_indices(
+        self,
+        eventwise: np.ndarray | np.void | dict[str, np.ndarray],
+        row_count: int | None = None,
+    ) -> np.ndarray:
         """
         Get the first indices of each event in the eventwise data.
 
@@ -718,14 +815,7 @@ class H5EgammaDataset(Dataset):
         - numpy.ndarray: An array of the first indices of each event.
         """
         counts = self._eventwise_counts(eventwise)
-        if "firstEgammaIndex" in eventwise.dtype.names:
-            field = "firstEgammaIndex"
-        elif "firstMuonIndex" in eventwise.dtype.names:
-            field = "firstMuonIndex"
-        elif "firstTauIndex" in eventwise.dtype.names:
-            field = "firstTauIndex"
-        else:
-            field = None
+        field = _event_start_field(_field_names(eventwise))
 
         if field is not None:
             starts = np.asarray(eventwise[field], dtype=np.int64)
@@ -749,7 +839,12 @@ class H5EgammaDataset(Dataset):
         # correct row mapping when explicit indices fail validation.
         return np.concatenate(([0], np.cumsum(counts[:-1], dtype=np.int64)))
 
-    def _get_eventwise_first_indices(self, file_index : int, h5_file : h5py.File, eventwise : np.ndarray) -> np.ndarray:
+    def _get_eventwise_first_indices(
+        self,
+        file_index: int,
+        h5_file: h5py.File,
+        eventwise: np.ndarray | dict[str, np.ndarray],
+    ) -> np.ndarray:
         """
         Get the first indices of each event in the eventwise data for a specific file. This method caches the first indices for each file to avoid redundant calculations.
 
@@ -764,7 +859,7 @@ class H5EgammaDataset(Dataset):
         if not hasattr(self, "eventwise_first_indices_cache"):
             self.eventwise_first_indices_cache = {}
         if file_index not in self.eventwise_first_indices_cache:
-            row_count = len(h5_file[self.features[0]])
+            row_count = _feature_length(h5_file[self.features[0]])
             self.eventwise_first_indices_cache[file_index] = (
                 self._eventwise_first_indices(eventwise, row_count)
             )
@@ -785,22 +880,15 @@ class H5EgammaDataset(Dataset):
             self.eventwise_metadata_cache = {}
         if file_index not in self.eventwise_metadata_cache:
             eventwise_dataset = h5_file["eventwise"]
-            count_field = (
-                "nEgammas" if "nEgammas" in eventwise_dataset.dtype.names
-                else "nMuons" if "nMuons" in eventwise_dataset.dtype.names
-                else "nTaus" if "nTaus" in eventwise_dataset.dtype.names
-                else eventwise_dataset.dtype.names[0]
-            )
+            field_names = _field_names(eventwise_dataset)
+            count_field = _event_count_field(field_names)
             counts = np.asarray(eventwise_dataset[count_field][:], dtype=np.int64)
-            if "firstEgammaIndex" in eventwise_dataset.dtype.names:
-                starts = np.asarray(eventwise_dataset["firstEgammaIndex"][:], dtype=np.int64)
-            elif "firstMuonIndex" in eventwise_dataset.dtype.names:
-                starts = np.asarray(eventwise_dataset["firstMuonIndex"][:], dtype=np.int64)
-            elif "firstTauIndex" in eventwise_dataset.dtype.names:
-                starts = np.asarray(eventwise_dataset["firstTauIndex"][:], dtype=np.int64)
+            start_field = _event_start_field(field_names)
+            if start_field is not None:
+                starts = np.asarray(eventwise_dataset[start_field][:], dtype=np.int64)
             else:
                 starts = np.concatenate(([0], np.cumsum(counts[:-1], dtype=np.int64)))
-            row_count = len(h5_file[self.features[0]])
+            row_count = _feature_length(h5_file[self.features[0]])
             if starts.size and starts[0] != 0:
                 shifted = starts - starts[0]
                 if shifted[-1] + counts[-1] == row_count and np.all(
@@ -816,7 +904,9 @@ class H5EgammaDataset(Dataset):
             )
         return self.eventwise_metadata_cache[file_index]
 
-    def _read_eventwise_rows(self, h5_file : h5py.File, event_indices : ArrayLike) -> np.ndarray:
+    def _read_eventwise_rows(
+        self, h5_file: h5py.File, event_indices: ArrayLike
+    ) -> np.ndarray | dict[str, np.ndarray]:
         """
         Read the eventwise rows from the specified HDF5 file for the given event indices. This method retrieves the rows corresponding to the specified event indices from the eventwise dataset.
 
@@ -829,9 +919,11 @@ class H5EgammaDataset(Dataset):
         """
         event_indices = np.asarray(event_indices, dtype=np.int64)
         eventwise_dataset = h5_file["eventwise"]
-        return eventwise_dataset[event_indices]
+        return _read_feature_rows(eventwise_dataset, event_indices)
 
-    def _eventwise_counts(self, eventwise : np.ndarray) -> np.ndarray:
+    def _eventwise_counts(
+        self, eventwise: np.ndarray | np.void | dict[str, np.ndarray]
+    ) -> np.ndarray:
         """
         Find the counts of particles for each event in the eventwise data. This method retrieves the counts of particles (e.g., number of electrons, muons, or taus) for each event from the eventwise dataset.
 
@@ -841,12 +933,7 @@ class H5EgammaDataset(Dataset):
         Returns:
         - numpy.ndarray: An array containing the counts of particles for each event.
         """
-        count_field = (
-            "nEgammas" if "nEgammas" in eventwise.dtype.names
-            else "nMuons" if "nMuons" in eventwise.dtype.names
-            else "nTaus" if "nTaus" in eventwise.dtype.names
-            else eventwise.dtype.names[0]
-        )
+        count_field = _event_count_field(_field_names(eventwise))
         return np.asarray(eventwise[count_field], dtype=np.int64)
 
     #Tries to read aligned rows in few contiguous slices if possible, otherwise reads them individually. Returns the rows and the sort order of the indices.
@@ -857,7 +944,9 @@ class H5EgammaDataset(Dataset):
         include_target : bool = True,
         prefer_contiguous_span : bool = True,
         read_features : bool = True,
-    ) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
+    ) -> tuple[
+        dict[str, np.ndarray | dict[str, np.ndarray]], np.ndarray, np.ndarray
+    ]:
         """
         Read feature and target rows in sorted index order.
 
@@ -875,7 +964,8 @@ class H5EgammaDataset(Dataset):
         - tuple: ``(rows, targets, sort_order)``. ``rows`` maps each feature
           name to its structured array (or is empty when features are skipped),
           ``targets`` is a float32 array, and ``sort_order`` is the permutation
-          used to sort ``indices``.
+          used to sort ``indices``. Structured datasets return structured
+          arrays; dictionary datasets return field-name-to-array mappings.
         """
         indices = np.asarray(indices, dtype=np.int64)
         target_sources, target_fields = _resolve_target_source_and_fields(
@@ -896,7 +986,10 @@ class H5EgammaDataset(Dataset):
             if span_size <= max(len(sorted_indices) * 16, len(sorted_indices) + 1024):
                 rows = (
                     {
-                        name: h5_file[name][first:last][relative_indices]
+                        name: _take_feature_rows(
+                            _read_feature_rows(h5_file[name], slice(first, last)),
+                            relative_indices,
+                        )
                         for name in self.features
                     }
                     if read_features
@@ -931,7 +1024,10 @@ class H5EgammaDataset(Dataset):
         if not include_target:
             return (
                 (
-                    {name: h5_file[name][sorted_indices] for name in self.features}
+                    {
+                        name: _read_feature_rows(h5_file[name], sorted_indices)
+                        for name in self.features
+                    }
                     if read_features
                     else {}
                 ),
@@ -957,7 +1053,7 @@ class H5EgammaDataset(Dataset):
                 )
             return (
                 {
-                    name: h5_file[name][sorted_indices]
+                    name: _read_feature_rows(h5_file[name], sorted_indices)
                     for name in self.features
                 }
                 if read_features
@@ -980,9 +1076,18 @@ class H5EgammaDataset(Dataset):
             if read_features:
                 for name in self.features:
                     if contiguous:
-                        rows[name].append(h5_file[name][first:last])
+                        rows[name].append(
+                            _read_feature_rows(h5_file[name], slice(first, last))
+                        )
                     else:
-                        rows[name].append(h5_file[name][first:last][relative_indices])
+                        rows[name].append(
+                            _take_feature_rows(
+                                _read_feature_rows(
+                                    h5_file[name], slice(first, last)
+                                ),
+                                relative_indices,
+                            )
+                        )
             if include_target and target_fields:
                 target.append(
                     np.stack(
@@ -1003,7 +1108,7 @@ class H5EgammaDataset(Dataset):
         if not include_target or not target_fields:
             return (
                 {
-                    name: np.concatenate(rows[name])
+                    name: _concatenate_feature_rows(rows[name])
                     for name in self.features
                 }
                 if read_features
@@ -1013,7 +1118,7 @@ class H5EgammaDataset(Dataset):
             )
         return (
             {
-                name: np.concatenate(rows[name])
+                name: _concatenate_feature_rows(rows[name])
                 for name in self.features
             }
             if read_features
@@ -1027,7 +1132,7 @@ class H5EgammaDataset(Dataset):
         self, 
         h5_file : h5py.File, 
         local_index : int,
-        eventwise : np.ndarray | None = None, 
+        eventwise : np.ndarray | dict[str, np.ndarray] | None = None, 
         first_indices : ArrayLike | None = None, 
         rows : dict | None = None, 
         target : ArrayLike | None = None, 
@@ -1051,11 +1156,11 @@ class H5EgammaDataset(Dataset):
         - tuple: ``(features, eventwise_features, target)`` as torch tensors.
         """
         if eventwise is None:
-            eventwise = h5_file["eventwise"][:]
+            eventwise = _read_feature_rows(h5_file["eventwise"], slice(None))
 
         if first_indices is None:
             first_indices = self._eventwise_first_indices(
-                eventwise, len(h5_file[self.features[0]])
+                eventwise, _feature_length(h5_file[self.features[0]])
             )
 
         event_index = int(np.searchsorted(first_indices, local_index, side="right") - 1)
@@ -1066,7 +1171,10 @@ class H5EgammaDataset(Dataset):
             raise IndexError(f"Egamma row {local_index} is not covered by eventwise")
 
         if rows is None:
-            rows = {name: h5_file[name][local_index] for name in self.features}
+            rows = {
+                name: _read_feature_rows(h5_file[name], local_index)
+                for name in self.features
+            }
 
         feature_arrays = [
             self._structured_to_array(rows[name], name)
@@ -1074,11 +1182,15 @@ class H5EgammaDataset(Dataset):
         ]
 
         if eventwise_features is None:
-            eventwise_features = self._structured_to_array(eventwise[event_index], "eventwise")
+            eventwise_features = self._structured_to_array(
+                _take_feature_rows(eventwise, event_index), "eventwise"
+            )
         elif isinstance(eventwise_features, dict):
             eventwise_features = eventwise_features.setdefault(
                 event_index,
-                self._structured_to_array(eventwise[event_index], "eventwise"),
+                self._structured_to_array(
+                    _take_feature_rows(eventwise, event_index), "eventwise"
+                ),
             )
         else:
             eventwise_features = eventwise_features[event_index]
@@ -1196,17 +1308,10 @@ class H5EgammaDataset(Dataset):
             first_indices, counts, count_field = self._get_eventwise_metadata(
                 file_index, h5_file
             )
-            eventwise_dtype = [(count_field, "i8")]
-            start_field = (
-                "firstEgammaIndex" if "firstEgammaIndex" in h5_file["eventwise"].dtype.names
-                else "firstMuonIndex" if "firstMuonIndex" in h5_file["eventwise"].dtype.names
-                else "firstTauIndex" if "firstTauIndex" in h5_file["eventwise"].dtype.names
-                else None
+            start_field = _event_start_field(
+                _field_names(h5_file["eventwise"])
             )
-            if start_field is not None:
-                eventwise_dtype.append((start_field, "i8"))
-            eventwise = np.empty(len(counts), dtype=eventwise_dtype)
-            eventwise[count_field] = counts
+            eventwise = {count_field: counts}
             if start_field is not None:
                 eventwise[start_field] = first_indices
             rows, target, sort_order = self._read_aligned_rows(
@@ -1226,10 +1331,14 @@ class H5EgammaDataset(Dataset):
                     eventwise_rows = self._read_eventwise_rows(
                         h5_file, np.unique(event_indices)
                     )
+                    selected_eventwise_rows = [
+                        _take_feature_rows(eventwise_rows, position)
+                        for position in range(len(np.unique(event_indices)))
+                    ]
                     eventwise_targets = {
                         int(event_index): np.asarray(
                             [
-                                eventwise_rows[position][field]
+                                selected_eventwise_rows[position][field]
                                 for source, field in zip(target_sources, target_fields)
                                 if source == "eventwise"
                             ],
@@ -1256,11 +1365,13 @@ class H5EgammaDataset(Dataset):
                 if source == "eventwise"
             ]
             if eventwise_columns:
+                selected_eventwise_rows = _take_feature_rows(
+                    eventwise_rows,
+                    np.searchsorted(unique_event_indices, event_indices),
+                )
                 target[:, eventwise_columns] = np.stack(
                     [
-                        eventwise_rows[
-                            np.searchsorted(unique_event_indices, event_indices)
-                        ][field]
+                        selected_eventwise_rows[field]
                         for source, field in zip(target_sources, target_fields)
                         if source == "eventwise"
                     ],
@@ -1268,7 +1379,7 @@ class H5EgammaDataset(Dataset):
                 )
             cached_eventwise_features = {
                 int(event_index): self._structured_to_array(
-                    eventwise_rows[position], "eventwise"
+                    _take_feature_rows(eventwise_rows, position), "eventwise"
                 )
                 for position, event_index in enumerate(unique_event_indices)
             }
@@ -1279,7 +1390,10 @@ class H5EgammaDataset(Dataset):
                     int(sorted_indices[sorted_position]),
                     eventwise,
                     first_indices,
-                    {name: rows[name][sorted_position] for name in rows},
+                    {
+                        name: _take_feature_rows(rows[name], sorted_position)
+                        for name in rows
+                    },
                     target[sorted_position],
                     cached_eventwise_features,
                 )
@@ -1855,7 +1969,9 @@ class ZPairDataset(H5EgammaDataset):
             self.eventwise_cache = {}
             self.eventwise_features_cache = {}
         if file_index not in self.eventwise_cache:
-            self.eventwise_cache[file_index] = h5_file["eventwise"][:]
+            self.eventwise_cache[file_index] = _read_feature_rows(
+                h5_file["eventwise"], slice(None)
+            )
             self.eventwise_features_cache[file_index] = {}
         eventwise = self.eventwise_cache[file_index]
         first_indices = self._get_eventwise_first_indices(
@@ -1985,7 +2101,7 @@ class ZPairDataset(H5EgammaDataset):
 
             # Flatten all selected structured fields in one vectorized pass.
             # This avoids calling _read_one once per unique electron row.
-            electron_features = np.concatenate(
+            lepton_features = np.concatenate(
                 [
                     np.concatenate(
                         [
@@ -1993,7 +2109,7 @@ class ZPairDataset(H5EgammaDataset):
                                 len(unique_rows), -1
                             )
                             for field in self._selected_field_names(
-                                name, rows[name].dtype.names
+                                name, _field_names(rows[name])
                             )
                         ],
                         axis=1,
@@ -2007,24 +2123,21 @@ class ZPairDataset(H5EgammaDataset):
             ) - 1
 
             if not skip_target_reads and eventwise_columns:
+                selected_eventwise_rows = _take_feature_rows(
+                    eventwise_rows,
+                    np.searchsorted(unique_event_indices, row_event_indices),
+                )
                 targets[:, eventwise_columns] = np.stack(
                     [
-                        np.asarray(
-                            eventwise_rows[
-                                np.searchsorted(
-                                    unique_event_indices, row_event_indices
-                                )
-                            ][field],
-                            dtype=np.float32,
-                        )
+                        np.asarray(selected_eventwise_rows[field], dtype=np.float32)
                         for source, field in zip(target_sources, target_fields)
                         if source == "eventwise"
                     ],
                     axis=-1,
                 )
 
-            first_features = torch.from_numpy(electron_features[first_positions])
-            second_features = torch.from_numpy(electron_features[second_positions])
+            first_features = torch.from_numpy(lepton_features[first_positions])
+            second_features = torch.from_numpy(lepton_features[second_positions])
             pair_eventwise = torch.from_numpy(
                 eventwise_features[pair_event_positions]
             )
