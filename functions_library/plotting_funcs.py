@@ -606,14 +606,14 @@ def get_std_plot(
     m_true = minimizer.values['m']
 
     def _chi2_fit_mc(m):
-        return np.sum(((sigma_fit_mc[:,0][:-1] * m - sigma_pred_mc[:-1]) / (sigma_fit_mc[:,1][:-1] * m)) ** 2)
+        return np.sum(((sigma_fit_mc[:,0] * m - sigma_pred_mc) / (sigma_fit_mc[:,1] * m)) ** 2)
     minimizer = Minuit(_chi2_fit_mc, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
     m_fit_mc = minimizer.values['m']
 
     def _chi2_fit_data(m):
-        return np.sum(((sigma_fit_data[:,0][1:-1] * m - sigma_pred_data[1:-1])/(sigma_fit_data[:,1][1:-1] * m)) ** 2)
+        return np.sum(((sigma_fit_data[:,0] * m - sigma_pred_data)/(sigma_fit_data[:,1] * m)) ** 2)
     minimizer = Minuit(_chi2_fit_data, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
@@ -622,8 +622,8 @@ def get_std_plot(
     if plotting_path is not None:
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.plot(sigma_true_mc*m_true, sigma_pred_mc, '.', label=f'MC Predicted Sigma; m={m_true:.2f}', color='deepskyblue')
-        ax.errorbar(sigma_fit_mc[:,0][:-1]*m_fit_mc, sigma_pred_mc[:-1], xerr=sigma_fit_mc[:, 1][:-1], fmt='.', ecolor='navy', color='cornflowerblue', capsize=2, label=f'MC Fitted Sigma; m={m_fit_mc:.2f}')
-        ax.errorbar(sigma_fit_data[:,0][1:-1]*m_fit_data, sigma_pred_data[1:-1], xerr=sigma_fit_data[:, 1][1:-1], fmt='.', ecolor='red', color='coral', capsize=2, label=f'Data Fitted Sigma; m={m_fit_data:.2f}')
+        ax.errorbar(sigma_fit_mc[:,0]*m_fit_mc, sigma_pred_mc, xerr=sigma_fit_mc[:, 1], fmt='.', ecolor='navy', color='cornflowerblue', capsize=2, label=f'MC Fitted Sigma; m={m_fit_mc:.2f}')
+        ax.errorbar(sigma_fit_data[:,0]*m_fit_data, sigma_pred_data, xerr=sigma_fit_data[:, 1], fmt='.', ecolor='red', color='coral', capsize=2, label=f'Data Fitted Sigma; m={m_fit_data:.2f}')
         ax.plot([0, 16], [0, 16], 'k--', label='y=x')
 
         ax.set_xlabel('Observed Prediction Error (GeV) * m')
