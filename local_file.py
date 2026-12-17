@@ -546,7 +546,7 @@ def _plot(write_string : str, particle_type : str = "electron"):
     truth_mass_path = f"{csv_string}/z_pair_truth_mc.csv"
 
     plotting_path = f"{base_string}/plots/{date.today()}/"
-    bins = np.arange(54.95, 135.05, 0.1)
+    bins = np.arange(54.95, 135.05, 0.5)
 
     if write_string in ["pseudo_roc_plot", "all"]:
         save_namespace = ["mc", "data"]
@@ -587,8 +587,8 @@ if __name__ == "__main__":
     else:
         raise ValueError("Invalid particle type. Choose from 'electron', 'muon', or 'tau'.")
 
-    #system_string = "Desktop/Masters" #Laptop path
-    system_string = "Coding/Master" #Desktop path
+    system_string = "Desktop/Masters" #Laptop path
+    #system_string = "Coding/Master" #Desktop path
 
     npy_training = None #f"./{particle_type}_library/subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
@@ -598,8 +598,8 @@ if __name__ == "__main__":
     #_write("model_to_csv")
     #_write("data_to_csv")
     #_train(10, save_model=True)
-    #_plot("4_peak_plot")
-    _test(100)
+    _plot("std_plot")
+    #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")
     time_end = time.perf_counter()

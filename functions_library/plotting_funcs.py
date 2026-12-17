@@ -90,10 +90,10 @@ def _get_totals_from_distribution(
         use_fit_template = False
 
     if not use_fit_template:
-        def fit_pdf(x, amplitude_sig, sigma_cb, alpha_cb, n_cb, decay_constant):
-            return true_data_fit(x, amplitude_sig, 91.188, 2.4955, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
+        def fit_pdf(x, amplitude_sig, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant):
+            return true_data_fit(x, amplitude_sig, 91.188, 2.4955, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
 
-    initial_guess = [0.2, 0.1, 1.5, 0.5, 0.05]
+    initial_guess = [0.2, 0.0, 0.1, 1.5, 0.5, 0.05]
     saved_fit_vals = []
     saved_fit_errors = []
     saved_chi2 = []
@@ -150,7 +150,7 @@ def _get_totals_from_distribution(
 
         else:
             data_truth_i = (*comb_predictions, prediction_values[i]) if data_truth is not None else None
-            fit_vals = fit_function(z_masses, bins, fit_pdf, initial_guess=initial_guess, limits=[(0.0, 1.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path, data_truth=data_truth_i)
+            fit_vals = fit_function(z_masses, bins, fit_pdf, initial_guess=initial_guess, limits=[(0.0, 1.0), (-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path, data_truth=data_truth_i)
             initial_guess = fit_vals[0]  # Use the fitted values as the initial guess for the next iteration
             signal_strength = initial_guess[0]
 
@@ -169,12 +169,12 @@ def _get_totals_from_distribution(
     saved_fit_errors = np.array(saved_fit_errors).T
     saved_chi2 = np.array(saved_chi2)
 
-    parameter_names = ["Amplitude (Signal)", "Mean (BW)", "Width (BW)", "Sigma (CB)", "Alpha (CB)", "n (CB)", "Decay Constant"]
+    parameter_names = ["Amplitude (Signal)", "Delta M (CB)", "Sigma (CB)", "Alpha (CB)", "n (CB)", "Decay Constant"]
     fig, axes = plt.subplots(saved_fit_vals.shape[0] + 1, 1, figsize=(10, 40))
     axes[0].set_title("Fitted Parameters")
     for j in range(0, saved_fit_vals.shape[0]):
         axes[j].errorbar(range(len(saved_fit_vals[j])), saved_fit_vals[j], yerr=saved_fit_errors[j], label=parameter_names[j], fmt='o', capsize=5)
-        axes[j].set_ylabel(f"Parameter {j}")
+        axes[j].set_ylabel(parameter_names[j], fontsize=12)
         axes[j].grid(linestyle='--', alpha=0.5)
     axes[-1].plot(saved_chi2, label="Chi-squared")
     axes[-1].set_ylabel("Chi-squared")
@@ -232,8 +232,8 @@ def _get_cut_totals_from_distribution(
         use_fit_template = False
 
     if not use_fit_template:
-        def fit_pdf(x, amplitude_sig, sigma_cb, alpha_cb, n_cb, decay_constant):
-            return true_data_fit(x, amplitude_sig, 91.188, 2.4955, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
+        def fit_pdf(x, amplitude_sig, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant):
+            return true_data_fit(x, amplitude_sig, 91.188, 2.4955, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
 
     if mc_origin_truth is not None and mc_signal_limit is not None:
         sig_mc_origin = mc_origin[mc_origin_truth][:mc_signal_limit]
@@ -262,7 +262,7 @@ def _get_cut_totals_from_distribution(
         fit_vals = fit_data_to_mc(z_masses_mc, mc_signal_hist, mc_background_hist, bins, premade_hists=True)
         signal_strength = fit_vals[0]
     else:
-        fit_vals = fit_function(z_masses_mc, bins, fit_pdf, initial_guess=[0.9, 1.0, 1.0, 1.0, 0.5], limits=[(0.0, 1.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path)
+        fit_vals = fit_function(z_masses_mc, bins, fit_pdf, initial_guess=[0.9, 0.0, 1.0, 1.0, 1.0, 0.5], limits=[(0.0, 1.0), (-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path)
         signal_strength = fit_vals[0][0]
 
     N_tp_mc = signal_strength * mc_fit_size
@@ -286,7 +286,7 @@ def _get_cut_totals_from_distribution(
         fit_vals = fit_data_to_mc(z_masses_data, mc_signal_hist, mc_background_hist, bins, premade_hists=True)
         signal_strength = fit_vals[0]
     else:
-        fit_vals = fit_function(z_masses_data, bins, fit_pdf, initial_guess=[0.9, 1.0, 1.0, 1.0, 0.5], limits=[(0.0, 1.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path)
+        fit_vals = fit_function(z_masses_data, bins, fit_pdf, initial_guess=[0.9, 0.0, 1.0, 1.0, 1.0, 0.5], limits=[(0.0, 1.0), (-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=plot_path)
         signal_strength = fit_vals[0][0]
 
     N_tp_data = signal_strength * data_fit_size
@@ -451,7 +451,8 @@ def _create_std_values(
     truth : ArrayLike,
     bins : int | list[float] = np.arange(54.95, 135.05, 0.1),
     std_bins : int = 4,
-    plotting_path : str | Path | None = None
+    plotting_path : str | Path | None = None,
+    mc : bool = True
 ):
     """
     Fit mass-resolution widths across quantiles of prediction uncertainty.
@@ -480,8 +481,12 @@ def _create_std_values(
     quantiles = np.linspace(0.03, 0.97, std_bins + 1)
     quantile_values = np.quantile(std_predictions, quantiles)
 
-    def fit_pdf(x, sigma_cb, alpha_cb, n_cb, mass):
-        return true_data_fit(x, 1, mass, 2.4955, sigma_cb, alpha_cb, n_cb, 0, x_range=(bins[0], bins[-1]))
+    if mc:
+        def fit_pdf(x, delta_m, sigma_cb, alpha_cb, n_cb):
+            return true_data_fit(x, 1, 91.188, 2.4955, delta_m, sigma_cb, alpha_cb, n_cb, 0, x_range=(bins[0], bins[-1]))
+    else:
+        def fit_pdf(x, amplitude, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant):
+            return true_data_fit(x, amplitude, 91.188, 2.4955, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
 
     sigma_true = []
     sigma_fit = []
@@ -508,15 +513,21 @@ def _create_std_values(
         truth_diff = truth_masked - masked_predictions
         truth_std = np.std(truth_diff)
 
-        guess = [0.1, 1.5, 0.8, 91.188]
+        
         save_path = f"{plotting_path}/quantile_{quant_median:.2f}.png" if plotting_path is not None else None
-
-        fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (88.0, 94.0)], save_path=save_path, infobox = False)
+        if mc:
+            guess = [0.0, 0.1, 1.5, 0.8]
+            fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0)], save_path=save_path, infobox = False)
+        else:
+            guess = [1.0, 0.0, 0.1, 1.5, 0.8, 0.3]
+            fitted_params = fit_function(masked_predictions, bins, fit_pdf, initial_guess=guess, limits=[(0.0, 1.0), (-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=save_path, infobox = False)
+        
         if fitted_params[-1] != 1:
             print(f"Fit failed for quantile {quant_median:.2f}. Skipping this bin.")
             last_quantile = quantile
             continue
-        sigma_fit.append([fitted_params[0][0], fitted_params[1][0]])
+        index = 1 if mc else 2
+        sigma_fit.append([fitted_params[0][index], fitted_params[1][index]])
 
         #width, (low, high) = width_at_half_max(masked_predictions, bins=bins, save_path=save_path)
         #error = (high - low) / 2
@@ -583,26 +594,26 @@ def get_std_plot(
     mc_path = plotting_path / "std_fit_mc" if plotting_path is not None else None
     data_path = plotting_path / "std_fit_data" if plotting_path is not None else None
 
-    sigma_true_mc, sigma_fit_mc, sigma_pred_mc = _create_std_values(predictions_mc, std_predictions_mc, truth_mc, bins=bins, std_bins=std_bins, plotting_path=mc_path)
-    sigma_true_data, sigma_fit_data, sigma_pred_data = _create_std_values(predictions_data, std_predictions_data, truth_data, bins=bins, std_bins=std_bins, plotting_path=data_path)
+    sigma_true_mc, sigma_fit_mc, sigma_pred_mc = _create_std_values(predictions_mc, std_predictions_mc, truth_mc, bins=bins, std_bins=std_bins, plotting_path=mc_path, mc=True)
+    sigma_true_data, sigma_fit_data, sigma_pred_data = _create_std_values(predictions_data, std_predictions_data, truth_data, bins=bins, std_bins=std_bins, plotting_path=data_path, mc=False)
 
 
     def _chi2_true(m):
-        return np.sum((sigma_true_mc - sigma_pred_mc * m) ** 2)
+        return np.sum((sigma_true_mc * m - sigma_pred_mc) ** 2)
     minimizer = Minuit(_chi2_true, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
     m_true = minimizer.values['m']
 
     def _chi2_fit_mc(m):
-        return np.sum(((sigma_fit_mc[:,0][:-1] - sigma_pred_mc[:-1] * m) / (sigma_fit_mc[:,1][:-1] / m)) ** 2)
+        return np.sum(((sigma_fit_mc[:,0][:-1] * m - sigma_pred_mc[:-1]) / (sigma_fit_mc[:,1][:-1] * m)) ** 2)
     minimizer = Minuit(_chi2_fit_mc, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
     m_fit_mc = minimizer.values['m']
 
     def _chi2_fit_data(m):
-        return np.sum(((sigma_fit_data[:,0][1:-1] - sigma_pred_data[1:-1] * m)/(sigma_fit_data[:,1][1:-1] / m)) ** 2)
+        return np.sum(((sigma_fit_data[:,0][1:-1] * m - sigma_pred_data[1:-1])/(sigma_fit_data[:,1][1:-1] * m)) ** 2)
     minimizer = Minuit(_chi2_fit_data, m=1.0)
     Minuit.errordef = Minuit.LEAST_SQUARES
     minimizer.migrad(ncall=10000)
@@ -610,13 +621,13 @@ def get_std_plot(
 
     if plotting_path is not None:
         fig, ax = plt.subplots(figsize=(8, 6))
-        ax.plot(sigma_true_mc, sigma_pred_mc*m_true, '.', label=f'MC Predicted Sigma; m={m_true:.2f}', color='deepskyblue')
-        ax.errorbar(sigma_fit_mc[:,0][:-1], sigma_pred_mc[:-1]*m_fit_mc, xerr=sigma_fit_mc[:, 1][:-1], fmt='.', ecolor='navy', color='cornflowerblue', capsize=2, label=f'MC Fitted Sigma; m={m_fit_mc:.2f}')
-        ax.errorbar(sigma_fit_data[:,0][1:-1], sigma_pred_data[1:-1]*m_fit_data, xerr=sigma_fit_data[:, 1][1:-1], fmt='.', ecolor='red', color='coral', capsize=2, label=f'Data Fitted Sigma; m={m_fit_data:.2f}')
+        ax.plot(sigma_true_mc*m_true, sigma_pred_mc, '.', label=f'MC Predicted Sigma; m={m_true:.2f}', color='deepskyblue')
+        ax.errorbar(sigma_fit_mc[:,0][:-1]*m_fit_mc, sigma_pred_mc[:-1], xerr=sigma_fit_mc[:, 1][:-1], fmt='.', ecolor='navy', color='cornflowerblue', capsize=2, label=f'MC Fitted Sigma; m={m_fit_mc:.2f}')
+        ax.errorbar(sigma_fit_data[:,0][1:-1]*m_fit_data, sigma_pred_data[1:-1], xerr=sigma_fit_data[:, 1][1:-1], fmt='.', ecolor='red', color='coral', capsize=2, label=f'Data Fitted Sigma; m={m_fit_data:.2f}')
         ax.plot([0, 16], [0, 16], 'k--', label='y=x')
 
-        ax.set_xlabel('Observed Prediction Error (GeV)')
-        ax.set_ylabel('Quantile Mean Predicted std (GeV) * m')
+        ax.set_xlabel('Observed Prediction Error (GeV) * m')
+        ax.set_ylabel('Quantile Mean Predicted std (GeV)')
         ax.set_title('Observed vs Predicted Mass Resolution')
 
         handles, labels = ax.get_legend_handles_labels()
@@ -652,15 +663,17 @@ def _create_peak_histogram(
     """
     hist, bin_edges = np.histogram(z_masses, bins=bins)
     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
-    def fit_pdf(x, amplitude_sig, sigma_cb, alpha_cb, n_cb, decay_constant):
-        return true_data_fit(x, amplitude_sig, 91.188, 2.4955, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
+    def fit_pdf(x, amplitude_sig, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant):
+        return true_data_fit(x, amplitude_sig, 91.188, 2.4955, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant, x_range=(bins[0], bins[-1]))
 
-    initial_guess = [0.95, 2.5, 0.5, 1.5, 0.05]
-    fit_vals = fit_function(z_masses, bins, fit_pdf, initial_guess=initial_guess, limits=[(0.0, 1.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=None)
+    initial_guess = [0.95, 0, 2.5, 0.5, 1.5, 0.05]
+    fit_vals = fit_function(z_masses, bins, fit_pdf, initial_guess=initial_guess, limits=[(0.0, 1.0), (-5.0, 5.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.0), (0.0, 5.0)], save_path=None)
+
 
     P_chi2 = 1 - chi2.cdf(fit_vals[2], df=len(hist) - len(initial_guess))
     info = (
-        f"Sigma (CB) = {fit_vals[0][1]:.2f} ± {fit_vals[1][1]:.4f}\n"
+        f"Delta m (CB) = {fit_vals[0][1]:.2f} ± {fit_vals[1][1]:.4f}\n"
+        f"Sigma (CB) = {fit_vals[0][2]:.2f} ± {fit_vals[1][2]:.4f}\n"
         f"P(χ^2 = {fit_vals[2]:.2f}, N_df = {len(hist) - len(initial_guess)}) = {P_chi2:.4f}"
         )
 

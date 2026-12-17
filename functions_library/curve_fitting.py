@@ -50,33 +50,32 @@ def fit_function(
     hist_errors = np.sqrt(counts) * norm_const
     fit_mask = counts > 0
 
-
-    
-    def _chi2(*parameters):
+    def _binned_likelihood(*parameters):
         """
-        Calculate the chi-squared value for the fit.
+        Calculate the negative log-likelihood for the fit of the function to the histogrammed data.
 
         Arguments:
         - parameters (array-like): The parameters for the function.
 
         Returns:
-        - float: The chi-squared value.
+        - float: The negative log-likelihood value.
         """
-        expected = np.asarray(
+        likelihood = np.asarray(
             function(bin_centers, *parameters),
             dtype=float,
         )
 
         valid = (
             fit_mask
-            & np.isfinite(expected)
-            & (expected > 0)
+            & np.isfinite(likelihood)
+            & (likelihood > 0)
         )
         if not np.all(valid[fit_mask]):
             return 1e100
 
-        residuals = (hist[valid] - expected[valid]) / hist_errors[valid]
-        return np.sum(residuals ** 2)
+        neg_log_likelihood = -np.sum(counts[valid] * np.log(likelihood[valid]))
+
+        return neg_log_likelihood
 
     parameter_names = [
         f"parameter_{index}"
@@ -84,15 +83,19 @@ def fit_function(
     ]
 
     minimizer = Minuit(
-        _chi2,
+        _binned_likelihood,
         *initial_guess,
         name=parameter_names,
     )
     if limits is not None:
         minimizer.limits = limits
         
-    minimizer.errordef = Minuit.LEAST_SQUARES
+    minimizer.errordef = Minuit.LIKELIHOOD
     minimizer.migrad(ncall=10000)
+
+
+
+    chi2_val = np.sum(((hist[fit_mask] - function(bin_centers[fit_mask], *minimizer.values)) / hist_errors[fit_mask]) ** 2)
 
     if save_path is not None:
         fig, ax = plt.subplots(figsize=(12, 9))
@@ -127,16 +130,17 @@ def fit_function(
             inset.set_xlabel("Z-PID")
             inset.set_ylabel("Count")
 
-        P_chi2 = 1 - chi2.cdf(minimizer.fval, df=np.sum(fit_mask) - len(initial_guess))
+        P_chi2 = 1 - chi2.cdf(chi2_val, df=np.sum(fit_mask) - len(initial_guess))
         if infobox:
             info = (
                 f"N_sig = {int(minimizer.values[0] * len(data)):d} ± {int(minimizer.errors[0] * len(data)):d}\n"
                 f"N_bkg = {int((1 - minimizer.values[0]) * len(data)):d} ± {int((1 - minimizer.values[0]) * len(data) * minimizer.errors[0]):d}\n"
-                f"Sigma (CB) = {minimizer.values[1]:.2f} ± {minimizer.errors[1]:.4f}\n"
-                f"Alpha (CB) = {minimizer.values[2]:.2f} ± {minimizer.errors[2]:.4f}\n"
-                f"n (CB) = {minimizer.values[3]:.2f} ± {minimizer.errors[3]:.4f}\n"
-                f"Decay Constant = {minimizer.values[4]:.2f} ± {minimizer.errors[4]:.4f}\n"
-                f"P(χ^2 = {minimizer.fval:.2f}, N_df = {np.sum(fit_mask) - len(initial_guess)}) = {P_chi2:.4f}"
+                f"Delta M (CB) = {minimizer.values[1]:.2f} ± {minimizer.errors[1]:.4f}\n"
+                f"Sigma (CB) = {minimizer.values[2]:.2f} ± {minimizer.errors[2]:.4f}\n"
+                f"Alpha (CB) = {minimizer.values[3]:.2f} ± {minimizer.errors[3]:.4f}\n"
+                f"n (CB) = {minimizer.values[4]:.2f} ± {minimizer.errors[4]:.4f}\n"
+                f"Decay Constant = {minimizer.values[5]:.2f} ± {minimizer.errors[5]:.4f}\n"
+                f"P(χ^2 = {chi2_val:.2f}, N_df = {np.sum(fit_mask) - len(initial_guess)}) = {P_chi2:.4f}"
             )
 
             ax.text(0.95, 0.95, info, transform=ax.transAxes, fontsize=10, va='top', ha='right', bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, edgecolor='black'))
@@ -145,12 +149,12 @@ def fit_function(
         plt.close()
 
     if minimizer.fmin.is_above_max_edm or minimizer.fmin.has_reached_call_limit:
-        return np.asarray(minimizer.values), np.asarray(minimizer.errors), minimizer.fval, 0
+        return np.asarray(minimizer.values), np.asarray(minimizer.errors), chi2_val, 0
         #raise RuntimeError(
         #    f"Minuit failed to find a minimum: {minimizer.fmin}"
         #)
 
-    return np.asarray(minimizer.values), np.asarray(minimizer.errors), minimizer.fval, 1
+    return np.asarray(minimizer.values), np.asarray(minimizer.errors), chi2_val, 1
 
 def fit_data_to_mc(
     data : ArrayLike,
@@ -359,10 +363,12 @@ def breit_wigner_crystal_ball(
     x : ArrayLike, 
     amplitude : float, 
     mean_bw : float, 
-    width_bw : float, 
+    width_bw : float,
+    delta_m : float, 
     sigma_cb : float, 
     alpha_cb : float, 
     n_cb : float,
+    x_range : tuple | None = None,
 ) -> ArrayLike:
     """
     Breit-Wigner convolved with a low-mass Crystal Ball response.
@@ -371,11 +377,13 @@ def breit_wigner_crystal_ball(
     - x (array-like): The input values.
     - amplitude (float): The amplitude of the Breit-Wigner distribution.
     - mean_bw (float): The mean of the Breit-Wigner distribution.
+    - delta_m (float): The mass difference between the Breit-Wigner and Crystal Ball distributions.
     - width_bw (float): The width of the Breit-Wigner distribution.
     - sigma_cb (float): The standard deviation of the Crystal Ball distribution.
     - alpha_cb (float): The alpha parameter of the Crystal Ball distribution.
     - n_cb (float): The n parameter of the Crystal Ball distribution.
-
+    - x_range (tuple | None): The interval over which to normalize the
+      signal. If None, the full convolution grid is used.
     Returns:
     - array-like: The values of the convolved distribution at the input values.
     """
@@ -384,7 +392,7 @@ def breit_wigner_crystal_ball(
     bw_grid = np.arange(40.0, 151.0 + step, step)
     response_grid = np.arange(-110.0, 111.0 + step, step)
 
-    bw_values = breit_wigner(bw_grid, mean_bw, width_bw)
+    bw_values = breit_wigner(bw_grid, mean_bw + delta_m, width_bw)
     response_values = crystal_ball_left(
         response_grid, 0.0, sigma_cb, alpha_cb, n_cb
     )
@@ -397,9 +405,31 @@ def breit_wigner_crystal_ball(
         + np.arange(convolution.size) * step
     )
 
+    if x_range is None:
+        normalization = np.trapezoid(convolution, convolution_grid)
+    else:
+        x_min, x_max = x_range
+        if not np.isfinite(x_min) or not np.isfinite(x_max) or x_min >= x_max:
+            raise ValueError("x_range must contain finite, increasing bounds")
+
+        interior_grid = convolution_grid[
+            (convolution_grid > x_min) & (convolution_grid < x_max)
+        ]
+        normalization_grid = np.concatenate(([x_min], interior_grid, [x_max]))
+        normalization_values = np.interp(
+            normalization_grid,
+            convolution_grid,
+            convolution,
+            left=0.0,
+            right=0.0,
+        )
+        normalization = np.trapezoid(normalization_values, normalization_grid)
+
+    if not np.isfinite(normalization) or normalization <= 0:
+        raise ValueError("Signal normalization must be finite and positive")
+
     result = np.interp(x, convolution_grid, convolution, left=0.0, right=0.0)
-    result_normalized = result / np.trapezoid(result, x)
-    return amplitude * result_normalized
+    return amplitude * result / normalization
 
 
 def crystal_ball_double(
@@ -457,6 +487,7 @@ def true_data_fit(
     amplitude_sig : float, 
     mean_bw : float, 
     width_bw : float, 
+    delta_m : float,
     sigma_cb : float, 
     alpha_cb : float, 
     n_cb : float, 
@@ -472,6 +503,7 @@ def true_data_fit(
       background fraction is calculated as ``1 - amplitude_sig``.
     - mean_bw (float): The mean of the Breit-Wigner distribution.
     - width_bw (float): The width of the Breit-Wigner distribution.
+    - delta_m (float): The mass difference between the Breit-Wigner and Crystal Ball distributions.
     - sigma_cb (float): The sigma parameter of the Crystal Ball distribution.
     - alpha_cb (float): The alpha parameter of the Crystal Ball distribution.
     - n_cb (float): The n parameter of the Crystal Ball distribution.
@@ -483,9 +515,21 @@ def true_data_fit(
     - array-like: The values of the fitted distribution at the input values.
     """
     amplitude_bkg = 1.0 - amplitude_sig
+    if x_range is None:
+        x_range = (float(np.min(x)), float(np.max(x)))
 
     return (
-        breit_wigner_crystal_ball(x, amplitude_sig, mean_bw, width_bw, sigma_cb, alpha_cb, n_cb)
+        breit_wigner_crystal_ball(
+            x,
+            amplitude_sig,
+            mean_bw,
+            width_bw,
+            delta_m,
+            sigma_cb,
+            alpha_cb,
+            n_cb,
+            x_range=x_range,
+        )
         + exponential_decay(x, amplitude_bkg, decay_constant, x_range=x_range)
     )
 
