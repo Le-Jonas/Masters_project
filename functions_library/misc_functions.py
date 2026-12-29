@@ -52,7 +52,7 @@ class _TargetOnlyDataset(Dataset):
         return len(self.dataset)
 
     def __getitem__(self, index : int) -> torch.Tensor:
-        return self.dataset[index][2]
+        return self.dataset[index][-2]
 
     def __getitems__(self, indices : list[int]) -> list[torch.Tensor]:
         return self.dataset.__getitems__(indices, target_only=True)
@@ -394,14 +394,26 @@ def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size 
     )
     for batch_number, sampled_data in enumerate(batches):
         if loader is None:
-            features = torch.stack([
-                feature_row for feature_row, _, _, _ in sampled_data
-            ]).double()
-            event_features = torch.stack([
-                event_row for _, event_row, _, _ in sampled_data
-            ]).double()
+            if len(sampled_data[0]) == 6:
+                features = torch.stack([
+                    torch.cat(sample[:3]) for sample in sampled_data
+                ]).double()
+                event_features = torch.stack([
+                    sample[3] for sample in sampled_data
+                ]).double()
+            else:
+                features = torch.stack([
+                    feature_row for feature_row, _, _, _ in sampled_data
+                ]).double()
+                event_features = torch.stack([
+                    event_row for _, event_row, _, _ in sampled_data
+                ]).double()
         else:
-            features, event_features, _, _ = sampled_data
+            if len(sampled_data) == 6:
+                features = torch.cat(sampled_data[:3], dim=1)
+                event_features = sampled_data[3]
+            else:
+                features, event_features, _, _ = sampled_data
             features = features.double()
             event_features = event_features.double()
 

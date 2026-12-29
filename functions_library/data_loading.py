@@ -469,7 +469,10 @@ def h5_to_csv(
 
         # Write data rows
         writing_time_start = time.perf_counter()
-        for batch, (features, target) in enumerate(loader):
+        for batch, (cell_features, track_features, other_features, _, target, _) in enumerate(loader):
+            features = torch.cat(
+                (cell_features, track_features, other_features), dim=1
+            )
             for feature_row, target_value in zip(features.numpy(), target.numpy()):
                 if np.isnan(target_value):  # Check for NaN values in target
                     continue  # Skip rows with NaN target values
@@ -570,7 +573,10 @@ def h5_to_npy(h5_file_path : str | Path,
 
     row_start = 0
     writing_time_start = time.perf_counter()
-    for batching, (features, target) in enumerate(loader):
+    for batching, (cell_features, track_features, other_features, _, target, _) in enumerate(loader):
+        features = torch.cat(
+            (cell_features, track_features, other_features), dim=1
+        )
         features = torch.nan_to_num((features - means) / stds, nan=0.0)
         batch = torch.cat((features, target.unsqueeze(1)), dim=1).numpy()
         row_end = row_start + len(batch)

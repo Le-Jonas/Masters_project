@@ -330,8 +330,9 @@ class H5EgammaDataset(Dataset):
 
     It supports feature selection, finite-value row filtering, deterministic
     sampling from optional mixed files, and batched reads through
-    ``__getitems__``. Each item contains particle features, eventwise features,
-    target values, and a domain label (0 for a main file, 1 for a mixed file).
+    ``__getitems__``. Each item contains cell features, track features, other
+    particle features, eventwise features, target values, and a domain label
+    (0 for a main file, 1 for a mixed file).
 
     Arguments:
     - files (str or list of str or Path): Main HDF5 file path(s).
@@ -467,6 +468,10 @@ class H5EgammaDataset(Dataset):
                 feature_names = [name for name in feature_names if name in include_features]
 
             self.features = [name for name in feature_names if name not in exclude_features] if exclude_features != None else feature_names
+            self.features = (
+                [name for name in ("cells", "tracks") if name in self.features]
+                + [name for name in self.features if name not in {"cells", "tracks"}]
+            )
 
             self._field_names = {}
             self._field_widths = {}
@@ -762,6 +767,29 @@ class H5EgammaDataset(Dataset):
             else:
                 values.append(np.full(self._field_widths[feature_name][name], np.nan, dtype=np.float32))
         return np.concatenate(values) if values else np.empty(0, dtype=np.float32)
+
+    def _separate_particle_features(
+        self, features: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Split the flattened particle vector into cells, tracks, and remaining features."""
+        feature_blocks = {}
+        offset = 0
+        for feature_name in self.features:
+            width = sum(self._field_widths[feature_name].values())
+            feature_blocks[feature_name] = features[offset:offset + width]
+            offset += width
+
+        if offset != features.numel():
+            raise ValueError(
+                f"Feature layout has width {offset}, but the particle vector "
+                f"has width {features.numel()}."
+            )
+
+        empty = features.new_empty((0,))
+        cell_features = feature_blocks.pop("cells", empty)
+        track_features = feature_blocks.pop("tracks", empty)
+        other_features = torch.cat(list(feature_blocks.values())) if feature_blocks else empty
+        return cell_features, track_features, other_features
 
     def _eventwise_feature_matrix(
         self, eventwise: np.ndarray | dict[str, np.ndarray]
@@ -1220,7 +1248,12 @@ class H5EgammaDataset(Dataset):
         return torch.from_numpy(features), torch.from_numpy(eventwise_features), torch.tensor(target)
     
     #Depreciated single row read function. Torch dataloader will call __getitems__ instead of this function.
-    def __getitem__(self, index : int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    def __getitem__(
+        self, index: int
+    ) -> tuple[
+        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
+        torch.Tensor,
+    ]:
         """
         Retrieve one row and return its features, target, and domain label.
 
@@ -1228,17 +1261,26 @@ class H5EgammaDataset(Dataset):
         - index (int): The global index of the data row to retrieve.
 
         Returns:
-        - tuple: A tuple containing feature tensors, eventwise features, the
-          target variable, and a domain target (0 for a main file, 1 for a
-          mixed file).
+        - tuple: ``(cell_features, track_features, other_particle_features,
+          eventwise_features, target, domain_target)``.
         """
         file_index, h5_file, local_index = self._get_file_and_row(index)
         features, eventwise_features, target = self._read_one(h5_file, local_index)
+        cell_features, track_features, other_features = (
+            self._separate_particle_features(features)
+        )
         domain_target = torch.tensor(
             self.file_labels[file_index],
             dtype=torch.float32,
         )
-        return features, eventwise_features, target, domain_target
+        return (
+            cell_features,
+            track_features,
+            other_features,
+            eventwise_features,
+            target,
+            domain_target,
+        )
 
     #Main read function for the fully batched dataset. It groups the indices by file, reads the aligned rows in batches, and returns a list of feature-target pairs.
     def __getitems__(
@@ -1246,7 +1288,7 @@ class H5EgammaDataset(Dataset):
         indices : list[int],
         include_target : bool = True,
         target_only : bool = False,
-    ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] | list[torch.Tensor]:
+    ) -> list[tuple[torch.Tensor, ...]] | list[torch.Tensor]:
         """
         Retrieve multiple rows with grouped, batched HDF5 reads.
 
@@ -1261,8 +1303,9 @@ class H5EgammaDataset(Dataset):
 
         Returns:
         - list: When ``target_only`` is True, a list of target tensors;
-          otherwise a list of ``(features, eventwise_features, target,
-          domain_target)`` tuples.
+          otherwise a list of ``(cell_features, track_features,
+          other_particle_features, eventwise_features, target, domain_target)``
+          tuples.
         """
         include_target = include_target and not getattr(
             self, "skip_target_reads", False
@@ -1397,8 +1440,13 @@ class H5EgammaDataset(Dataset):
                     target[sorted_position],
                     cached_eventwise_features,
                 )
+                cell_features, track_features, other_features = (
+                    self._separate_particle_features(features)
+                )
                 batch[positions[original_position][0]] = (
-                    features,
+                    cell_features,
+                    track_features,
+                    other_features,
                     row_eventwise_features,
                     target_value,
                     torch.tensor(
@@ -1487,10 +1535,21 @@ class H5EgammaDatasetWrapper(Dataset):
 
         self._is_pair_dataset = hasattr(dataset, "pair_offsets")
         feature_indices = []
+        cell_feature_indices = []
+        track_feature_indices = []
+        other_feature_indices = []
+        feature_group_indices = {"cells": 0, "tracks": 0, "other": 0}
         eventwise_indices = []
         self.fields = []
         for index, field_name in enumerate(dataset.fields):
             prefix, feature_name, field = self._split_field_name(field_name)
+            feature_group_index = None
+            if feature_name != "eventwise" and not self._is_pair_dataset:
+                feature_group = (
+                    feature_name if feature_name in {"cells", "tracks"} else "other"
+                )
+                feature_group_index = feature_group_indices[feature_group]
+                feature_group_indices[feature_group] += 1
             if feature_name in self.exclude_features:
                 continue
             excluded_fields = normalized_exclude_fields.get(feature_name, set())
@@ -1518,13 +1577,18 @@ class H5EgammaDatasetWrapper(Dataset):
                     ),
                 ))
             else:
-                feature_indices.append(
-                    sum(
-                        1
-                        for parent_field in dataset.fields[:index]
-                        if not parent_field.startswith("eventwise_")
-                    )
+                feature_index = sum(
+                    1
+                    for parent_field in dataset.fields[:index]
+                    if not parent_field.startswith("eventwise_")
                 )
+                feature_indices.append(feature_index)
+                feature_index_groups = {
+                    "cells": cell_feature_indices,
+                    "tracks": track_feature_indices,
+                    "other": other_feature_indices,
+                }
+                feature_index_groups[feature_group].append(feature_group_index)
             self.fields.append(field_name)
         self._eventwise_indices = np.asarray(eventwise_indices, dtype=np.int64)
         if self._is_pair_dataset:
@@ -1534,6 +1598,15 @@ class H5EgammaDatasetWrapper(Dataset):
             }
         else:
             self._feature_indices = np.asarray(feature_indices, dtype=np.int64)
+            self._cell_feature_indices = np.asarray(
+                cell_feature_indices, dtype=np.int64
+            )
+            self._track_feature_indices = np.asarray(
+                track_feature_indices, dtype=np.int64
+            )
+            self._other_feature_indices = np.asarray(
+                other_feature_indices, dtype=np.int64
+            )
 
     @staticmethod
     def _split_field_name(field_name: str) -> tuple[str | None, str, str]:
@@ -1551,14 +1624,30 @@ class H5EgammaDatasetWrapper(Dataset):
 
     def _select_item(
         self,
-        item: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        features, eventwise_features, target, domain_target = item
-        features = features[self._feature_indices.tolist()]
+        item: tuple[torch.Tensor, ...],
+    ) -> tuple[torch.Tensor, ...]:
+        (
+            cell_features,
+            track_features,
+            other_features,
+            eventwise_features,
+            target,
+            domain_target,
+        ) = item
+        cell_features = cell_features[self._cell_feature_indices.tolist()]
+        track_features = track_features[self._track_feature_indices.tolist()]
+        other_features = other_features[self._other_feature_indices.tolist()]
         eventwise_features = eventwise_features[self._eventwise_indices.tolist()]
         if target.numel():
             target = target[self._target_indices]
-        return features, eventwise_features, target, domain_target
+        return (
+            cell_features,
+            track_features,
+            other_features,
+            eventwise_features,
+            target,
+            domain_target,
+        )
 
     def _select_pair_item(self, item):
         first, second, eventwise, target, domain_target = item
@@ -1571,7 +1660,7 @@ class H5EgammaDatasetWrapper(Dataset):
 
     def __getitem__(
         self, index: int
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, ...]:
         item = self.dataset[index]
         return (
             self._select_pair_item(item)
@@ -1584,7 +1673,7 @@ class H5EgammaDatasetWrapper(Dataset):
         indices: list[int],
         include_target: bool = True,
         target_only: bool = False,
-    ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] | list[torch.Tensor]:
+    ) -> list[tuple[torch.Tensor, ...]] | list[torch.Tensor]:
         if self._is_pair_dataset:
             items = self.dataset.__getitems__(indices, target_only=target_only)
         else:

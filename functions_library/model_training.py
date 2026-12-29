@@ -92,6 +92,26 @@ def _call_with_inputs(function : callable, inputs : torch.Tensor | tuple, eventw
         return function(*inputs, eventwise_features)
     return function(inputs, eventwise_features)
 
+def _validate_transformer_mode(
+    model: torch.nn.Module,
+    use_transformer: bool,
+) -> None:
+    if not isinstance(use_transformer, bool):
+        raise TypeError("use_transformer must be a boolean.")
+    if use_transformer and not isinstance(
+        model, neural_models.DetectorGraphTransformer
+    ):
+        raise TypeError(
+            "use_transformer=True requires a DetectorGraphTransformer model."
+        )
+    if not use_transformer and isinstance(
+        model, neural_models.DetectorGraphTransformer
+    ):
+        raise ValueError(
+            "Set use_transformer=True when training or predicting with "
+            "DetectorGraphTransformer."
+        )
+
 def _predict_mask(
     mask_model: torch.nn.Module,
     inputs: torch.Tensor | tuple,
@@ -127,13 +147,41 @@ def _normalize_inputs(inputs : torch.Tensor | tuple, means : torch.Tensor, stds 
     else:
         return inputs
 
-def _tuple_unpack_to_device(data : tuple, device : torch.device) -> tuple:
+def _normalize_transformer_inputs(
+    inputs: tuple[torch.Tensor, ...],
+    means: torch.Tensor | None,
+    stds: torch.Tensor | None,
+) -> tuple[torch.Tensor, ...]:
+    if means is None and stds is None:
+        return inputs
+    if means is None or stds is None:
+        raise ValueError("Both means and stds must be provided for normalization.")
+
+    widths = [features.shape[-1] for features in inputs]
+    if means.shape[-1] != sum(widths) or stds.shape[-1] != sum(widths):
+        raise ValueError(
+            "Transformer particle means and standard deviations must match "
+            "the concatenated cell, track, and flat feature widths."
+        )
+    means_by_modality = torch.split(means, widths, dim=-1)
+    stds_by_modality = torch.split(stds, widths, dim=-1)
+    return tuple(
+        (features - mean) / std
+        for features, mean, std in zip(inputs, means_by_modality, stds_by_modality)
+    )
+
+def _tuple_unpack_to_device(
+    data: tuple,
+    device: torch.device,
+    use_transformer: bool = False,
+) -> tuple:
     """
     Unpack a collated dataset batch and move its tensors to ``device``.
 
     Standard batches contain ``(features, eventwise_features, targets)`` or
-    the same values followed by a domain target. Pair batches contain separate
-    tensors for both particles before the eventwise features.
+    the same values followed by a domain target. HDF5 batches also provide
+    separate cell, track, and remaining particle tensors. Pair batches contain
+    separate tensors for both particles before the eventwise features.
 
     Arguments:
     - data (tuple): A tuple containing the data to unpack and move.
@@ -141,29 +189,47 @@ def _tuple_unpack_to_device(data : tuple, device : torch.device) -> tuple:
 
     Returns:
     - tuple: ``(inputs, eventwise_features, targets, domain_targets)``.
-      ``inputs`` is a tensor for standard samples or a pair of tensors for
-      pair samples; ``domain_targets`` is None when the batch has no domain
-      labels.
+      With ``use_transformer=True``, inputs is a tuple of cell, track, and
+      flat tensors. Otherwise inputs is a tensor for standard samples or a
+      pair of tensors for pair samples; ``domain_targets`` is None when the
+      batch has no domain labels.
     """
     domain_targets = None
+
+    if use_transformer and len(data) != 6:
+        raise ValueError(
+            "Transformer batches must contain cell, track, flat, event, "
+            "target, and domain tensors."
+        )
     
     if len(data) == 3:
         eventwise_features, targets = data[-2], data[-1]
     elif len(data) in (4, 5):
         # HDF5 datasets append a domain target after the physics target.
         eventwise_features, targets, domain_targets = data[-3], data[-2], data[-1]
+    elif len(data) == 6:
+        eventwise_features, targets, domain_targets = data[3], data[4], data[5]
     else:
         raise ValueError(f"Unexpected batch structure with {len(data)} elements.")
     eventwise_features, targets = eventwise_features.to(device, non_blocking=True), targets.to(device, non_blocking=True)
     if domain_targets is not None:
         domain_targets = domain_targets.to(device, non_blocking=True)
-    if len(data) in (3, 4):
+    if use_transformer:
+        inputs = tuple(
+            feature.to(device, non_blocking=True) for feature in data[:3]
+        )
+    elif len(data) in (3, 4):
         inputs = data[0]
         inputs = inputs.to(device, non_blocking=True)
     elif len(data) == 5:
         inputs_1, inputs_2 = data[0], data[1]
         inputs_1, inputs_2 = inputs_1.to(device, non_blocking=True), inputs_2.to(device, non_blocking=True)
         inputs = (inputs_1, inputs_2)
+    elif len(data) == 6:
+        inputs = torch.cat(
+            [feature.to(device, non_blocking=True) for feature in data[:3]],
+            dim=1,
+        )
     return inputs, eventwise_features, targets, domain_targets
 
 def _prepare_binary_targets(targets : torch.Tensor, domain_targets : torch.Tensor, binary_value : float, domain : str = "bool") -> torch.Tensor:
@@ -353,11 +419,17 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
                              domain: str = "bool",
                              batch_numbers : tuple[int, int] = (0, 0),
                              particle_type : str = "electron",
+                             use_transformer: bool = False,
                              ) -> tuple:
-    inputs, eventwise_features, targets, domain_targets = _tuple_unpack_to_device(data, device)
+    inputs, eventwise_features, targets, domain_targets = _tuple_unpack_to_device(
+        data, device, use_transformer=use_transformer
+    )
     means_i, means_e = means
     stds_i, stds_e = stds
     skip_batch = False
+
+    if use_transformer and z_pid[0]:
+        raise ValueError("z_pid preprocessing does not support transformer inputs.")
 
     if z_pid[0]:
         #print("using z_pid", end='\r')
@@ -398,7 +470,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         z_masses = misc_functions.compute_z_mass_on_device(pt_eta_phi[:, 0, 0], pt_eta_phi[:, 0, 1], pt_eta_phi[:, 0, 2], pt_eta_phi[:, 1, 0], pt_eta_phi[:, 1, 1], pt_eta_phi[:, 1, 2])
         z_mass_mask = (abs(z_masses/1000.0 - 91.2) < 50.0) | (abs(z_masses/1000.0 - 91.2) > 10.0) | (domain_targets == 0)
 
-        inputs = inputs[0][z_mass_mask], inputs[1][z_mass_mask]
+        inputs = tuple(feature[z_mass_mask] for feature in inputs)
         targets = targets[z_mass_mask]
         domain_targets = domain_targets[z_mass_mask]
         eventwise_features = eventwise_features[z_mass_mask]
@@ -416,7 +488,9 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
 
         id_mask = (targets > 0.5) | (passid_loose < 0.5) | (domain_targets == 0)
 
-        inputs = inputs[id_mask]
+        inputs = _function_on_inputs(
+            lambda feature: feature[id_mask], inputs, ()
+        )
         targets = targets[id_mask]
         domain_targets = domain_targets[id_mask]
         eventwise_features = eventwise_features[id_mask]
@@ -444,7 +518,11 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
     if targets.shape[-1] == 1:
         targets = targets.reshape(-1)
 
-    inputs = _normalize_inputs(inputs, means_i, stds_i)
+    inputs = (
+        _normalize_transformer_inputs(inputs, means_i, stds_i)
+        if use_transformer
+        else _normalize_inputs(inputs, means_i, stds_i)
+    )
     eventwise_features = _normalize_inputs(eventwise_features, means_e, stds_e)
     inputs = _function_on_inputs(torch.nan_to_num, inputs, (), {'nan': 0.0, 'posinf': 0.0, 'neginf': 0.0})
     eventwise_features = torch.nan_to_num(eventwise_features, nan=0.0, posinf=0.0, neginf=0.0)  # Replace NaN values with 0.0
@@ -485,7 +563,7 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
             domain_targets = domain_targets[target_mask]
 
         if isinstance(inputs, tuple):
-            inputs = (inputs[0][target_mask], inputs[1][target_mask])
+            inputs = tuple(feature[target_mask] for feature in inputs)
         else:
             inputs = inputs[target_mask]
         eventwise_features = eventwise_features[target_mask]
@@ -545,6 +623,7 @@ def train_model(
         early_stopping : int | None = None,
         synthetic_background : bool = False,
         particle_type : str = "electron",
+        use_transformer: bool = False,
 
     ) -> tuple[torch.nn.Module, list, list]:
     """
@@ -607,6 +686,9 @@ def train_model(
       Default is None (no early stopping).
     - synthetic_background (bool): When True, create synthetic background
       samples by shuffling the lepton 2 particle features across the batch.
+    - use_transformer (bool): Preserve cell, track, and flat tensors as
+      separate model inputs. Requires ``DetectorGraphTransformer`` and
+      six-element batches from ``H5EgammaDataset``.
 
     Returns:
     - tuple: ``(train_losses, val_losses)``, containing the mean training and
@@ -629,6 +711,11 @@ def train_model(
         )
     if domain_loss_weight < 0 or mixed_target_loss_weight < 0:
         raise ValueError("Loss weights must be non-negative.")
+    _validate_transformer_mode(model, use_transformer)
+    if use_transformer and synthetic_background:
+        raise ValueError(
+            "synthetic_background only supports pair-model inputs."
+        )
     if discard_remainder and not isinstance(discard_remainder, bool):
         raise TypeError("discard_remainder must be a boolean.")
     if z_pid[0] and norm_target is None:
@@ -723,7 +810,7 @@ def train_model(
         samples_seen = 0
         expected_batches = len(train_loader)
         for batch, data in enumerate(train_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type)
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type, use_transformer=use_transformer)
             if skip_batch:
                 continue
 
@@ -827,7 +914,8 @@ def train_model(
             verbosity=verbosity,
             gev_target=gev_target,
             synthetic_background=synthetic_background,
-            particle_type=particle_type
+            particle_type=particle_type,
+            use_transformer=use_transformer,
         )
 
         if not torch.isfinite(torch.tensor(val_loss)):
@@ -897,6 +985,7 @@ def validate_model(
         synthetic_background : bool = False,
         verbosity : int = 1,
         particle_type : str = "electron",
+        use_transformer: bool = False,
         ) -> float:
     """
     Evaluate the task and optional domain losses on a validation loader.
@@ -936,6 +1025,9 @@ def validate_model(
     - z_pid (tuple): Optional ``(enabled, type_model, isolation_model)``
       configuration used to construct pair inputs.
     - verbosity (int): Controls progress output.
+    - use_transformer (bool): Preserve cell, track, and flat tensors as
+      separate model inputs. Requires ``DetectorGraphTransformer`` and
+      six-element batches from ``H5EgammaDataset``.
 
     Returns:
     - float: Mean combined loss across samples retained by preprocessing.
@@ -956,6 +1048,11 @@ def validate_model(
         )
     if domain_loss_weight < 0 or mixed_target_loss_weight < 0:
         raise ValueError("Loss weights must be non-negative.")
+    _validate_transformer_mode(model, use_transformer)
+    if use_transformer and synthetic_background:
+        raise ValueError(
+            "synthetic_background only supports pair-model inputs."
+        )
 
     # Validation phase
     model.eval()
@@ -969,7 +1066,7 @@ def validate_model(
     with torch.no_grad():
         expected_batches = len(val_loader)
         for batch, data in enumerate(val_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type)
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type, use_transformer=use_transformer)
             if skip_batch:
                 continue
 
@@ -1050,7 +1147,8 @@ def predict(
     variance_target : bool = False,
     gev_target : bool = False,
     domain_input : bool | int = False,
-    verbosity : int = 1
+    verbosity : int = 1,
+    use_transformer: bool = False,
 ) -> np.ndarray:
     """
     Predict with a trained model and convert outputs to their requested scale.
@@ -1072,12 +1170,16 @@ def predict(
     - domain_input (bool or int): If True, append each sample's domain label to
       eventwise features; if an integer, append that constant domain value.
     - verbosity (int): Controls progress output.
+    - use_transformer (bool): Preserve cell, track, and flat tensors as
+      separate model inputs. Requires ``DetectorGraphTransformer`` and
+      six-element batches from ``H5EgammaDataset``.
     
     Returns:
     - predictions (numpy.ndarray): Concatenated predictions in loader order.
       The dataset's target reads are temporarily disabled when supported and
       restored before return.
     """
+    _validate_transformer_mode(model, use_transformer)
     model.eval()
     predictions = []
     means_i, means_e = _move_to_device(means, device)
@@ -1091,8 +1193,14 @@ def predict(
         with torch.inference_mode():
             expected_batches = len(test_loader)
             for batch, data in enumerate(test_loader):
-                inputs, eventwise_features, _, domain = _tuple_unpack_to_device(data, device)
-                inputs = _normalize_inputs(inputs, means_i, stds_i)
+                inputs, eventwise_features, _, domain = _tuple_unpack_to_device(
+                    data, device, use_transformer=use_transformer
+                )
+                inputs = (
+                    _normalize_transformer_inputs(inputs, means_i, stds_i)
+                    if use_transformer
+                    else _normalize_inputs(inputs, means_i, stds_i)
+                )
                 eventwise_features = _normalize_inputs(eventwise_features, means_e, stds_e)
 
                 inputs = _function_on_inputs(torch.nan_to_num, inputs, (), {'nan': 0.0, 'posinf': 0.0, 'neginf': 0.0})  # Replace NaN values with 0.0
@@ -1171,6 +1279,7 @@ def compressed_training_function(
     muon_skip_particle_input_projection: bool = False,
     create_synthetic_background : bool = False,
     particle_type : str = "electron",
+    use_transformer: bool = False,
 ) -> tuple[torch.nn.Module, list, list]:
     """
     Create datasets, loaders, models, and optimizer, then train the model.
@@ -1238,12 +1347,33 @@ def compressed_training_function(
     - create_synthetic_background (bool): When True, create synthetic background
       samples by shuffling the lepton 2 particle features across the batch.
     - particle_type (str): Particle type for the model. Default is "electron".
+    - use_transformer (bool): Preserve cell, track, and flat tensors for a
+      ``DetectorGraphTransformer``. Requires HDF5 dataset batches.
     Returns:
     - tuple: ``(model, train_losses, val_losses, means, stds, norm_target)``.
       The loss lists contain one average value per epoch.
     """
     if not isinstance(muon_skip_particle_input_projection, bool):
         raise TypeError("muon_skip_particle_input_projection must be a boolean.")
+    if not isinstance(use_transformer, bool):
+        raise TypeError("use_transformer must be a boolean.")
+    if use_transformer and npy_training:
+        raise ValueError(
+            "use_transformer requires HDF5 batches; saved NumPy datasets "
+            "combine particle modalities."
+        )
+    if use_transformer and dataset_class == dataset_classes.ZPairDataset:
+        raise ValueError(
+            "use_transformer requires cell, track, and flat modality batches; "
+            "ZPairDataset returns particle pairs instead."
+        )
+    if use_transformer and z_pid[0]:
+        raise ValueError("z_pid preprocessing does not support transformer inputs.")
+    if use_transformer and (variance_target or create_synthetic_background):
+        raise ValueError(
+            "Transformer mode does not support the compressed trainer's "
+            "legacy variance or synthetic-background models."
+        )
 
     data_type = data_loading.particle_feature_name(particle_type)
     if fallback_source is None:
@@ -1342,7 +1472,10 @@ def compressed_training_function(
     else:
         event_size = len(event_fields)
 
-    if z_pid[0]:
+    if use_transformer:
+        particle_size = None
+        embedding_size = None
+    elif z_pid[0]:
         if particle_type == "electron":
             from functions_library.models_dicts import model_kwargs_dict_electron as model_kwargs_dict
         elif particle_type == "muon":
@@ -1377,13 +1510,29 @@ def compressed_training_function(
         embedding_size = model_kwargs["particle_hidden_sizes"][-1] + model_kwargs["event_hidden_sizes"][-1]
 
     if use_old_model == False:
-        model = nn_model(
-            particle_size,
-            event_size,
-            **model_kwargs
-        ).to(device)
+        if use_transformer:
+            model = nn_model(**model_kwargs).to(device)
+        else:
+            model = nn_model(
+                particle_size,
+                event_size,
+                **model_kwargs
+            ).to(device)
     else:
         model = use_old_model.to(device)
+
+    if use_transformer:
+        if not isinstance(model, neural_models.DetectorGraphTransformer):
+            raise TypeError(
+                "use_transformer=True requires nn_model or use_old_model "
+                "to be a DetectorGraphTransformer."
+            )
+        with torch.no_grad():
+            sample = train_dataset[0]
+            model(
+                *(feature.unsqueeze(0).to(device) for feature in sample[:4])
+            )
+        embedding_size = model.class_token.shape[-1]
 
     if variance_target:
         if particle_type == "electron":
@@ -1458,6 +1607,7 @@ def compressed_training_function(
                                            epoch_callback = epoch_callback,
                                            early_stopping = early_stopping,
                                            synthetic_background = create_synthetic_background,
-                                           particle_type = particle_type
+                                           particle_type = particle_type,
+                                           use_transformer = use_transformer,
                                            )
     return model, train_losses, val_losses, means, stds, norm_target
