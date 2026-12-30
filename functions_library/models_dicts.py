@@ -4,7 +4,7 @@ from functions_library import neural_models, training_classes, dataset_classes
 model_kwargs_dict_electron = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1, "cell_position_fields": ("x", "y", "z"), "cell_valid_field": "valid", "cell_neighbors": 8},
     #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
@@ -17,7 +17,7 @@ model_kwargs_dict_electron = {
 model_kwargs_dict_muon = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1, "cell_position_fields": ("x", "y", "z"), "cell_valid_field": "valid", "cell_neighbors": 8},
     #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
@@ -30,7 +30,7 @@ model_kwargs_dict_muon = {
 model_kwargs_dict_tau = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1, "cell_position_fields": ("x", "y", "z"), "cell_valid_field": "valid", "cell_neighbors": 8},
     #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},

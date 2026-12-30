@@ -4,7 +4,6 @@ from numpy.typing import ArrayLike
 from scipy.signal import fftconvolve
 from scipy.stats import chi2
 import matplotlib.pyplot as plt
-from . import misc_functions as _misc_
 from . import plotting_funcs as _plotting_
 
 def fit_function(
@@ -14,9 +13,9 @@ def fit_function(
     initial_guess : ArrayLike, 
     limits : ArrayLike | None = None,
     save_path : str | None = None,
-    data_truth : tuple[ArrayLike, ArrayLike] | None = None,
+    data_truth : tuple[ArrayLike, ArrayLike, float] | None = None,
     infobox : bool = True,
-) -> tuple[ArrayLike, ArrayLike, float]:
+) -> tuple[np.ndarray, np.ndarray, float, int]:
     """
     Fit a function to the binned, normalized distribution of data.
 
@@ -163,7 +162,7 @@ def fit_data_to_mc(
     bins : int | ArrayLike,
     premade_hists : bool = False,
     save_path : str | None = None,
-) -> tuple[float, float, float]:
+) -> tuple[float, float, float, int]:
     """
     Fit data to a normalized mixture of signal and background templates.
 

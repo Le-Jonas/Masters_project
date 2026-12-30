@@ -7,7 +7,6 @@ from pathlib import Path
 #from sqlalchemy import values
 from torch.utils.data import Dataset 
 import torch
-import time
 from numpy.lib.recfunctions import structured_to_unstructured
 
 
@@ -1088,7 +1087,7 @@ class H5EgammaDataset(Dataset):
                     )
                 return rows, target, sort_order
             else:
-                print("Warning: Contiguous span of rows is too large, reverting to individual reads. This is excrutiatingly slow and should be avoided. Consider using a smaller batch size or filtering the dataset to reduce the number of rows read at once.")
+                print("Warning: Contiguous span of rows is too large, reverting to individual reads. This is excruciatingly slow and should be avoided. Consider using a smaller batch size or filtering the dataset to reduce the number of rows read at once.")
 
         runs = np.flatnonzero(np.diff(sorted_indices) > 1) + 1
         run_starts = np.r_[0, runs]
@@ -1293,7 +1292,7 @@ class H5EgammaDataset(Dataset):
             target = np.empty(0, dtype=np.float32)
         return torch.from_numpy(features), torch.from_numpy(eventwise_features), torch.tensor(target)
     
-    #Depreciated single row read function. Torch dataloader will call __getitems__ instead of this function.
+    # Keep the single-row path for compatibility; DataLoader uses __getitems__ for batched reads when available.
     def __getitem__(
         self, index: int
     ) -> tuple[
@@ -2111,7 +2110,7 @@ class ZPairDataset(H5EgammaDataset):
           paired_targets, domain_target)``. The target tensor contains one
           target row for each lepton in the pair.
         """
-        file_index, first_row, second_row, event_index = self._get_pair(index)
+        file_index, first_row, second_row, _ = self._get_pair(index)
         h5_file = self._get_handle(file_index)
         if not hasattr(self, "eventwise_cache"):
             self.eventwise_cache = {}

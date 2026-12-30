@@ -384,9 +384,10 @@ class DetectorGraphTransformer(nn.Module):
     ``True`` for padded nodes.
 
     If ``cell_position_indices`` and ``cell_neighbors`` are provided, cell
-    self-attention is restricted to each cell's nearest geometric neighbors;
-    all nodes can still attend to the global and context tokens. Coordinates
-    are read from the unprojected cell features.
+    self-attention is restricted to each cell and its nearest geometric
+    neighbors; all nodes can still attend to the global and context tokens.
+    Pass raw cell coordinates through ``cell_positions`` when the model inputs
+    are normalized.
     """
 
     def __init__(
@@ -399,8 +400,9 @@ class DetectorGraphTransformer(nn.Module):
         num_layers: int = 4,
         dim_feedforward: int = 512,
         dropout: float = 0.1,
-        cell_position_indices: tuple[int, int] | None = None,
+        cell_position_indices: tuple[int, ...] | None = None,
         cell_neighbors: int | None = None,
+        cell_valid_index: int | None = None,
     ):
         super().__init__()
         if output_size <= 0:
@@ -417,13 +419,18 @@ class DetectorGraphTransformer(nn.Module):
             raise ValueError(
                 "cell_position_indices and cell_neighbors must be provided together."
             )
+        if cell_position_indices is not None and len(cell_position_indices) not in (2, 3):
+            raise ValueError("cell_position_indices must contain two or three indices.")
         if cell_neighbors is not None and cell_neighbors <= 0:
             raise ValueError("cell_neighbors must be positive.")
+        if cell_valid_index is not None and cell_valid_index < 0:
+            raise ValueError("cell_valid_index must be non-negative.")
 
         self.cell_features_per_node = cell_features_per_node
         self.track_features_per_node = track_features_per_node
         self.cell_position_indices = cell_position_indices
         self.cell_neighbors = cell_neighbors
+        self.cell_valid_index = cell_valid_index
         self.nhead = nhead
 
         self.cell_projection = nn.LazyLinear(d_model)
@@ -530,6 +537,7 @@ class DetectorGraphTransformer(nn.Module):
     def _graph_attention_mask(
         self,
         cell_features: torch.Tensor | None,
+        cell_positions: torch.Tensor | None,
         cell_padding_mask: torch.Tensor | None,
         sequence_length: int,
         cell_start: int,
@@ -541,20 +549,29 @@ class DetectorGraphTransformer(nn.Module):
         if self.cell_neighbors is None:
             raise ValueError("cell_neighbors is required for geometric attention.")
 
-        x_index, y_index = self.cell_position_indices
         feature_count = cell_features.shape[-1]
-        if min(x_index, y_index) < 0 or max(x_index, y_index) >= feature_count:
+        if min(self.cell_position_indices) < 0 or max(self.cell_position_indices) >= feature_count:
             raise ValueError(
                 "cell_position_indices must refer to features in each cell."
             )
 
-        positions = cell_features[..., [x_index, y_index]]
+        positions = (
+            cell_features[..., list(self.cell_position_indices)]
+            if cell_positions is None
+            else cell_positions
+        )
+        if positions.shape[:2] != cell_features.shape[:2]:
+            raise ValueError("cell_positions must match the cell batch and node dimensions.")
+        if positions.shape[-1] != len(self.cell_position_indices):
+            raise ValueError(
+                "cell_positions must contain the configured number of coordinates."
+            )
         distances = torch.cdist(positions, positions)
         if cell_padding_mask is not None:
             distances = distances.masked_fill(
                 cell_padding_mask.unsqueeze(1), float("inf")
             )
-        neighbor_count = min(self.cell_neighbors, cell_features.shape[1])
+        neighbor_count = min(self.cell_neighbors + 1, cell_features.shape[1])
         nearest = distances.topk(neighbor_count, dim=-1, largest=False).indices
         connected = torch.zeros_like(distances, dtype=torch.bool)
         connected.scatter_(-1, nearest, True)
@@ -579,6 +596,7 @@ class DetectorGraphTransformer(nn.Module):
         event_features: torch.Tensor | None,
         cell_padding_mask: torch.Tensor | None = None,
         track_padding_mask: torch.Tensor | None = None,
+        cell_positions: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Return the transformer embedding represented by its class token."""
         inputs = [
@@ -645,7 +663,7 @@ class DetectorGraphTransformer(nn.Module):
         sequence = torch.cat(tokens, dim=1)
         padding_mask = torch.cat(padding_masks, dim=1)
         attention_mask = self._graph_attention_mask(
-            cells, cell_mask, sequence.shape[1], cell_start
+            cells, cell_positions, cell_mask, sequence.shape[1], cell_start
         )
         encoded = self.transformer(
             sequence,
@@ -662,6 +680,7 @@ class DetectorGraphTransformer(nn.Module):
         event_features: torch.Tensor | None,
         cell_padding_mask: torch.Tensor | None = None,
         track_padding_mask: torch.Tensor | None = None,
+        cell_positions: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Return model outputs, squeezing the final dimension for scalar tasks."""
         embedding = self.encode(
@@ -671,5 +690,6 @@ class DetectorGraphTransformer(nn.Module):
             event_features,
             cell_padding_mask,
             track_padding_mask,
+            cell_positions,
         )
         return self.classifier(embedding).squeeze(-1)

@@ -1,4 +1,3 @@
-import h5py
 import torch
 import copy
 import numpy as np
@@ -89,6 +88,16 @@ def _function_on_inputs(function : callable, inputs : torch.Tensor | tuple, args
 def _call_with_inputs(function : callable, inputs : torch.Tensor | tuple, eventwise_features : torch.Tensor) -> torch.Tensor:
     """Call a model or encoder with either single-particle or pair inputs."""
     if isinstance(inputs, tuple):
+        if len(inputs) == 5:
+            cell_features, track_features, flat_features, cell_mask, cell_positions = inputs
+            return function(
+                cell_features,
+                track_features,
+                flat_features,
+                eventwise_features,
+                cell_padding_mask=cell_mask,
+                cell_positions=cell_positions,
+            )
         return function(*inputs, eventwise_features)
     return function(inputs, eventwise_features)
 
@@ -157,11 +166,17 @@ def _normalize_transformer_inputs(
     if means is None or stds is None:
         raise ValueError("Both means and stds must be provided for normalization.")
 
+    if len(inputs) not in (3, 5):
+        raise ValueError(
+            "Transformer inputs must contain three feature tensors and "
+            "optionally a cell mask and raw positions."
+        )
+    feature_inputs = inputs[:3]
     widths = [
         features.shape[1] * features.shape[2]
         if features.ndim == 3
         else features.shape[-1]
-        for features in inputs
+        for features in feature_inputs
     ]
     if means.shape[-1] != sum(widths) or stds.shape[-1] != sum(widths):
         raise ValueError(
@@ -171,17 +186,62 @@ def _normalize_transformer_inputs(
     means_by_modality = torch.split(means, widths, dim=-1)
     stds_by_modality = torch.split(stds, widths, dim=-1)
     normalized = []
-    for features, mean, std in zip(inputs, means_by_modality, stds_by_modality):
+    for features, mean, std in zip(feature_inputs, means_by_modality, stds_by_modality):
         if features.ndim == 3:
             mean = mean.reshape(features.shape[-1], features.shape[1]).transpose(0, 1)
             std = std.reshape(features.shape[-1], features.shape[1]).transpose(0, 1)
         normalized.append((features - mean) / std)
-    return tuple(normalized)
+    return (*normalized, *inputs[3:])
+
+
+def _cell_graph_inputs(
+    cell_features: torch.Tensor,
+    cell_position_indices: tuple[int, ...],
+    cell_valid_index: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Extract raw positions and a True-for-padding mask from batched cells."""
+    if cell_features.ndim != 3:
+        raise ValueError("Cell features must have shape (batch, nodes, fields).")
+    feature_count = cell_features.shape[-1]
+    indices = (*cell_position_indices, cell_valid_index)
+    if min(indices) < 0 or max(indices) >= feature_count:
+        raise ValueError(
+            "Cell coordinate and validity indices must refer to cell fields."
+        )
+
+    positions = cell_features[..., list(cell_position_indices)]
+    valid = cell_features[..., cell_valid_index]
+    valid_nodes = torch.isfinite(valid) & (valid > 0.5)
+    padding_mask = ~valid_nodes | ~torch.isfinite(positions).all(dim=-1)
+    positions = torch.nan_to_num(
+        positions, nan=0.0, posinf=0.0, neginf=0.0
+    )
+    return padding_mask, positions
+
+
+def _sanitize_transformer_inputs(
+    inputs: tuple[torch.Tensor, ...],
+) -> tuple[torch.Tensor, ...]:
+    nan_to_num_kwargs = {"nan": 0.0, "posinf": 0.0, "neginf": 0.0}
+    if len(inputs) == 5:
+        return (
+            *(
+                torch.nan_to_num(feature, **nan_to_num_kwargs)
+                for feature in inputs[:3]
+            ),
+            inputs[3],
+            torch.nan_to_num(inputs[4], **nan_to_num_kwargs),
+        )
+    return tuple(
+        torch.nan_to_num(feature, **nan_to_num_kwargs) for feature in inputs
+    )
 
 def _tuple_unpack_to_device(
     data: tuple,
     device: torch.device,
     use_transformer: bool = False,
+    cell_position_indices: tuple[int, ...] | None = None,
+    cell_valid_index: int | None = None,
 ) -> tuple:
     """
     Unpack a collated dataset batch and move its tensors to ``device``.
@@ -204,6 +264,10 @@ def _tuple_unpack_to_device(
     """
     domain_targets = None
 
+    if (cell_position_indices is None) != (cell_valid_index is None):
+        raise ValueError(
+            "Cell position indices and a cell validity index must be provided together."
+        )
     if use_transformer and len(data) != 6:
         raise ValueError(
             "Transformer batches must contain cell, track, flat, event, "
@@ -226,6 +290,11 @@ def _tuple_unpack_to_device(
         inputs = tuple(
             feature.to(device, non_blocking=True) for feature in data[:3]
         )
+        if cell_position_indices is not None and cell_valid_index is not None:
+            cell_mask, cell_positions = _cell_graph_inputs(
+                inputs[0], cell_position_indices, cell_valid_index
+            )
+            inputs = (*inputs, cell_mask, cell_positions)
     elif len(data) in (3, 4):
         inputs = data[0]
         inputs = inputs.to(device, non_blocking=True)
@@ -427,9 +496,15 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
                              batch_numbers : tuple[int, int] = (0, 0),
                              particle_type : str = "electron",
                              use_transformer: bool = False,
+                             cell_position_indices: tuple[int, ...] | None = None,
+                             cell_valid_index: int | None = None,
                              ) -> tuple:
     inputs, eventwise_features, targets, domain_targets = _tuple_unpack_to_device(
-        data, device, use_transformer=use_transformer
+        data,
+        device,
+        use_transformer=use_transformer,
+        cell_position_indices=cell_position_indices,
+        cell_valid_index=cell_valid_index,
     )
     means_i, means_e = means
     stds_i, stds_e = stds
@@ -531,7 +606,16 @@ def _prepare_training_inputs(data: tuple[torch.Tensor, ...],
         else _normalize_inputs(inputs, means_i, stds_i)
     )
     eventwise_features = _normalize_inputs(eventwise_features, means_e, stds_e)
-    inputs = _function_on_inputs(torch.nan_to_num, inputs, (), {'nan': 0.0, 'posinf': 0.0, 'neginf': 0.0})
+    inputs = (
+        _sanitize_transformer_inputs(inputs)
+        if use_transformer
+        else _function_on_inputs(
+            torch.nan_to_num,
+            inputs,
+            (),
+            {"nan": 0.0, "posinf": 0.0, "neginf": 0.0},
+        )
+    )
     eventwise_features = torch.nan_to_num(eventwise_features, nan=0.0, posinf=0.0, neginf=0.0)  # Replace NaN values with 0.0
 
     if domain_input:
@@ -817,7 +901,26 @@ def train_model(
         samples_seen = 0
         expected_batches = len(train_loader)
         for batch, data in enumerate(train_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type, use_transformer=use_transformer)
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(
+                data,
+                device,
+                (means_i, means_e),
+                (stds_i, stds_e),
+                norm_target=norm_target,
+                gev_target=gev_target,
+                z_pid=z_pid,
+                binary_value=binary_value,
+                use_mask=use_mask,
+                z_target=z_target,
+                domain_input=domain_input,
+                verbosity=verbosity,
+                domain=domain,
+                batch_numbers=(batch, expected_batches),
+                particle_type=particle_type,
+                use_transformer=use_transformer,
+                cell_position_indices=getattr(model, "cell_position_indices", None),
+                cell_valid_index=getattr(model, "cell_valid_index", None),
+            )
             if skip_batch:
                 continue
 
@@ -1073,7 +1176,26 @@ def validate_model(
     with torch.no_grad():
         expected_batches = len(val_loader)
         for batch, data in enumerate(val_loader):
-            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(data, device, (means_i, means_e), (stds_i, stds_e), norm_target = norm_target, gev_target = gev_target, z_pid = z_pid, binary_value = binary_value, use_mask = use_mask, z_target = z_target, domain_input = domain_input, verbosity = verbosity, domain = domain, batch_numbers = (batch, expected_batches), particle_type = particle_type, use_transformer=use_transformer)
+            inputs, eventwise_features, targets, domain_targets, skip_batch = _prepare_training_inputs(
+                data,
+                device,
+                (means_i, means_e),
+                (stds_i, stds_e),
+                norm_target=norm_target,
+                gev_target=gev_target,
+                z_pid=z_pid,
+                binary_value=binary_value,
+                use_mask=use_mask,
+                z_target=z_target,
+                domain_input=domain_input,
+                verbosity=verbosity,
+                domain=domain,
+                batch_numbers=(batch, expected_batches),
+                particle_type=particle_type,
+                use_transformer=use_transformer,
+                cell_position_indices=getattr(model, "cell_position_indices", None),
+                cell_valid_index=getattr(model, "cell_valid_index", None),
+            )
             if skip_batch:
                 continue
 
@@ -1201,7 +1323,13 @@ def predict(
             expected_batches = len(test_loader)
             for batch, data in enumerate(test_loader):
                 inputs, eventwise_features, _, domain = _tuple_unpack_to_device(
-                    data, device, use_transformer=use_transformer
+                    data,
+                    device,
+                    use_transformer=use_transformer,
+                    cell_position_indices=getattr(
+                        model, "cell_position_indices", None
+                    ),
+                    cell_valid_index=getattr(model, "cell_valid_index", None),
                 )
                 inputs = (
                     _normalize_transformer_inputs(inputs, means_i, stds_i)
@@ -1210,7 +1338,16 @@ def predict(
                 )
                 eventwise_features = _normalize_inputs(eventwise_features, means_e, stds_e)
 
-                inputs = _function_on_inputs(torch.nan_to_num, inputs, (), {'nan': 0.0, 'posinf': 0.0, 'neginf': 0.0})  # Replace NaN values with 0.0
+                inputs = (
+                    _sanitize_transformer_inputs(inputs)
+                    if use_transformer
+                    else _function_on_inputs(
+                        torch.nan_to_num,
+                        inputs,
+                        (),
+                        {"nan": 0.0, "posinf": 0.0, "neginf": 0.0},
+                    )
+                )
                 eventwise_features = torch.nan_to_num(eventwise_features, nan=0.0, posinf=0.0, neginf=0.0)  # Replace NaN values with 0.0
                 
                 if domain_input or type(domain_input) == int:
@@ -1382,6 +1519,7 @@ def compressed_training_function(
             "legacy variance or synthetic-background models."
         )
 
+    model_kwargs = dict(model_kwargs)
     data_type = misc_functions._particle_feature_name(particle_type)
     if fallback_source is None:
         fallback_source = data_type
@@ -1458,6 +1596,40 @@ def compressed_training_function(
             mixture_ratio = mixture_ratio,
             valid_fields = valid_fields,
         )
+
+    cell_position_fields = model_kwargs.pop("cell_position_fields", None)
+    cell_valid_field = model_kwargs.pop("cell_valid_field", None)
+    if (cell_position_fields is None) != (cell_valid_field is None):
+        raise ValueError(
+            "cell_position_fields and cell_valid_field must be provided together."
+        )
+    if cell_position_fields is not None:
+        if not use_transformer:
+            raise ValueError(
+                "Cell geometry fields can only be configured for transformer models."
+            )
+        if not isinstance(cell_position_fields, (tuple, list)) or len(cell_position_fields) != 3:
+            raise ValueError("cell_position_fields must name exactly three fields.")
+        if not isinstance(cell_valid_field, str):
+            raise TypeError("cell_valid_field must be a field name.")
+        cell_fields = train_dataset._field_names.get("cells", [])
+        requested_cell_fields = [*cell_position_fields, cell_valid_field]
+        missing_cell_fields = [
+            field for field in requested_cell_fields if field not in cell_fields
+        ]
+        if missing_cell_fields:
+            raise ValueError(
+                "Transformer cell geometry fields are missing from the dataset: "
+                f"{missing_cell_fields}. Available cell fields: {cell_fields}."
+            )
+        if "cell_position_indices" in model_kwargs or "cell_valid_index" in model_kwargs:
+            raise ValueError(
+                "Configure cell fields by name or by index, not both."
+            )
+        model_kwargs["cell_position_indices"] = tuple(
+            cell_fields.index(field) for field in cell_position_fields
+        )
+        model_kwargs["cell_valid_index"] = cell_fields.index(cell_valid_field)
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu')
     if npy_training:
@@ -1547,7 +1719,22 @@ def compressed_training_function(
                 sample_inputs[3] = torch.column_stack(
                     (sample_inputs[3], sample_domain)
                 )
-            model(*sample_inputs)
+            if (
+                model.cell_position_indices is not None
+                and model.cell_valid_index is not None
+            ):
+                cell_mask, cell_positions = _cell_graph_inputs(
+                    sample_inputs[0],
+                    model.cell_position_indices,
+                    model.cell_valid_index,
+                )
+                model(
+                    *sample_inputs,
+                    cell_padding_mask=cell_mask,
+                    cell_positions=cell_positions,
+                )
+            else:
+                model(*sample_inputs)
         embedding_size = model.class_token.shape[-1]
 
     if variance_target:

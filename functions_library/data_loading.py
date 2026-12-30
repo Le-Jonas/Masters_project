@@ -1,10 +1,8 @@
 import numpy as np
-from numpy.ma import size
 import torch
 from torch.utils.data import  Sampler, DataLoader
 from pathlib import Path
 import time
-import numpy.typing as npt
 import xgboost as xgb
 
 from . import dataset_classes as _class_
@@ -769,9 +767,8 @@ def models_to_csv_files(models_path : Path | str,
       exclusion.
     - valid_fields (dict or None): Feature fields used for filtering and
       exclusion.
-    - mixture_ratio (float or None): Main-file fraction for mixed sampling.
-      Default is 0.66.
-    - mix_seed (int): Mixture sampling seed. Default is 42.
+    - mixture_ratio (float or None): Legacy compatibility argument; ignored.
+    - mix_seed (int): Legacy compatibility argument; ignored.
     - model_type (str): Select ``"egamma"`` or ``"pair"`` models/datasets.
       Default is ``"egamma"``.
     - model_configs (dict): Prediction names mapped to target normalization
@@ -1160,19 +1157,19 @@ def append_synthetic_background(variable_pair : np.ndarray) -> np.ndarray:
     Append synthetic background samples to a variable pair array.
 
     Arguments:
-    - variable_pair (np.ndarray): Array of shape (N, 2) representing the
+    - variable_pair (np.ndarray): Array of shape (2, N) representing the
       variable pairs.
 
     Returns:
-    - np.ndarray: Array of shape (2N, 2) with synthetic background samples
+    - np.ndarray: Array of shape (2, 2N) with synthetic background samples
       appended.
     """
     if variable_pair.ndim != 2 or variable_pair.shape[0] != 2:
         raise ValueError("Input array must have shape (2, N)")
     variable_pair_tuple = torch.from_numpy(variable_pair[0]).float(), torch.from_numpy(variable_pair[1]).float()
     synthetic_background = _train_._create_synthetic_background(variable_pair_tuple)
-    nympy_background = np.array((synthetic_background[0].detach().numpy(), synthetic_background[1].detach().numpy()))
-    combined_array = np.concatenate((variable_pair, nympy_background), axis=1)
+    numpy_background = np.array((synthetic_background[0].detach().numpy(), synthetic_background[1].detach().numpy()))
+    combined_array = np.concatenate((variable_pair, numpy_background), axis=1)
 
     return combined_array
     

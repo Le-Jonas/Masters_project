@@ -4,9 +4,6 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 from pathlib import Path
-from numpy.typing import ArrayLike
-import matplotlib.pyplot as plt
-from datetime import date
 
 from .model_training import predict
 from .dataset_classes import (
@@ -363,12 +360,12 @@ def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size 
       eventwise_std))`` as float32 tensors.
     """
     num_batches = sample_size // batch_size
-    num_avaliable_batches = len(dataset) // batch_size
-    if num_batches > num_avaliable_batches:
+    num_available_batches = len(dataset) // batch_size
+    if num_batches > num_available_batches:
         raise ValueError(f"Sample size {sample_size} is too large for the dataset size {len(dataset)}. "
-                         f"Maximum sample size is {num_avaliable_batches * batch_size}.")
+                         f"Maximum sample size is {num_available_batches * batch_size}.")
     
-    batch_indices = np.random.choice(num_avaliable_batches, num_batches, replace=False)
+    batch_indices = np.random.choice(num_available_batches, num_batches, replace=False)
     indices = np.concatenate([np.arange(batch * batch_size, (batch + 1) * batch_size) for batch in batch_indices])
     indices.sort()
 
@@ -506,12 +503,12 @@ def compute_target_mean_std(dataset : Dataset, sample_size : int = 100_000, batc
     """
     batch_size = batch_size * 16 #Increased batch size for target calculations because of the low column amount.
     num_batches = sample_size // batch_size
-    num_avaliable_batches = len(dataset) // batch_size
-    if num_batches > num_avaliable_batches:
+    num_available_batches = len(dataset) // batch_size
+    if num_batches > num_available_batches:
         raise ValueError(f"Sample size {sample_size} is too large for the dataset size {len(dataset)}. "
-                         f"Maximum sample size is {num_avaliable_batches * batch_size}.")
+                         f"Maximum sample size is {num_available_batches * batch_size}.")
     
-    batch_indices = np.random.choice(num_avaliable_batches, num_batches, replace=False)
+    batch_indices = np.random.choice(num_available_batches, num_batches, replace=False)
     indices = np.concatenate([np.arange(batch * batch_size, (batch + 1) * batch_size) for batch in batch_indices])
     indices.sort()
 
@@ -988,5 +985,6 @@ def trycont(func, *args, **kwargs):
     """
     try:
         return func(*args, **kwargs)
-    except Exception as e:
+    except Exception as error:
+        print(error)
         return None

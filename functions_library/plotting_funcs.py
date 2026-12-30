@@ -86,8 +86,9 @@ def _get_totals_from_distribution(
     keep_indices = np.zeros(n_total, dtype=bool)
     prediction_values = np.linspace(-10, 10, n_total)
 
-    if mc_signal_hist is None or mc_background_hist is None:
-        use_fit_template = False
+    use_fit_template = (
+        mc_signal_hist is not None and mc_background_hist is not None
+    )
 
     if not use_fit_template:
         def fit_pdf(x, amplitude_sig, delta_m, sigma_cb, alpha_cb, n_cb, decay_constant):
@@ -144,8 +145,8 @@ def _get_totals_from_distribution(
         if use_fit_template:
             fit_vals = fit_data_to_mc(z_masses, mc_signal_hist, mc_background_hist, bins, premade_hists=True, save_path=plot_path)
             signal_strength = fit_vals[0]
-            saved_fit_vals.append(fit_vals[0])
-            saved_fit_errors.append(fit_vals[1])
+            saved_fit_vals.append([fit_vals[0]])
+            saved_fit_errors.append([fit_vals[1]])
             saved_chi2.append(fit_vals[2])
 
         else:
@@ -169,7 +170,18 @@ def _get_totals_from_distribution(
     saved_fit_errors = np.array(saved_fit_errors).T
     saved_chi2 = np.array(saved_chi2)
 
-    parameter_names = ["Amplitude (Signal)", "Delta M (CB)", "Sigma (CB)", "Alpha (CB)", "n (CB)", "Decay Constant"]
+    parameter_names = (
+        ["Signal Fraction"]
+        if use_fit_template
+        else [
+            "Amplitude (Signal)",
+            "Delta M (CB)",
+            "Sigma (CB)",
+            "Alpha (CB)",
+            "n (CB)",
+            "Decay Constant",
+        ]
+    )
     fig, axes = plt.subplots(saved_fit_vals.shape[0] + 1, 1, figsize=(10, 40))
     axes[0].set_title("Fitted Parameters")
     for j in range(0, saved_fit_vals.shape[0]):
@@ -269,8 +281,6 @@ def _get_cut_totals_from_distribution(
     N_fp_mc = (1 - signal_strength) * mc_fit_size
 
     z_masses_data = data_masses[data_origin] #Data does not have known masses. Perhaps predicted masses better than atlas masses?
-    z_masses_data = z_masses_data
-    data_size = len(z_masses_data)
 
     fit_exclusion_mask = (z_masses_data > bins[0]) & (z_masses_data < bins[-1])
     z_masses_data = z_masses_data[fit_exclusion_mask]
@@ -358,7 +368,6 @@ def create_pseudo_roc_curve(
     mc_origin_predictions = np.loadtxt(origin_predictions_path[0], delimiter=',', dtype=float)
     data_origin_predictions = np.loadtxt(origin_predictions_path[1], delimiter=',', dtype=float)
 
-    #mc_z_masses = np.loadtxt(mass_atlas_path[0], delimiter=',') #Depreciated, I will still have it here in case of later use.
     data_z_masses = np.loadtxt(mass_atlas_path[1], delimiter=',', dtype=float)
 
     mc_origin_atlas = np.loadtxt(origin_atlas_path[0], delimiter=',', dtype=float) > 0.5
@@ -595,7 +604,7 @@ def get_std_plot(
     data_path = plotting_path / "std_fit_data" if plotting_path is not None else None
 
     sigma_true_mc, sigma_fit_mc, sigma_pred_mc = _create_std_values(predictions_mc, std_predictions_mc, truth_mc, bins=bins, std_bins=std_bins, plotting_path=mc_path, mc=True)
-    sigma_true_data, sigma_fit_data, sigma_pred_data = _create_std_values(predictions_data, std_predictions_data, truth_data, bins=bins, std_bins=std_bins, plotting_path=data_path, mc=False)
+    _, sigma_fit_data, sigma_pred_data = _create_std_values(predictions_data, std_predictions_data, truth_data, bins=bins, std_bins=std_bins, plotting_path=data_path, mc=False)
 
 
     def _chi2_true(m):
@@ -688,7 +697,6 @@ def _create_peak_histogram(
     if left:
         ax.set_ylabel('Frequency', fontsize=16)
     ax.grid(linestyle='--', alpha=0.7)
-    return 1
 
 def create_4_peaks_plot(
     z_predictions : tuple[str] | tuple[Path],
