@@ -44,6 +44,10 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
         except IndexError:
             variance_target = False
 
+        if nn_model == neural_models.DetectorGraphTransformer:
+            use_transformer = True
+        else:
+            use_transformer = False
 
         model_kwargs = model_kwargs_dict[variable]
         optimizer_kwargs = optimizer_kwargs_dict[variable]
@@ -100,6 +104,7 @@ def _train(n_epoch: int, save_model: bool = True, trial=None):
                 prefetch_factor = 2,
                 persistent_workers = True,
                 epoch_callback = epoch_callback,
+                use_transformer = use_transformer
             )
             if save_model:
                 torch.save(model.state_dict(), f"../Masters_project/models_library/model_{variable_name}.pth")
@@ -390,10 +395,10 @@ if __name__ == "__main__":
     import time
 
     npy_training = None #"./subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
-    variables = ["type", "pt", "pt_logvar", "isolation", "origin"]
+    variables = ["pt"]
 
     time_start = time.perf_counter()
-    _train(25, save_model=True)
+    _train(10, save_model=False)
     #_write("model_to_csv")
     #_plot("pseudo_roc_plot")
     #_test(100)

@@ -157,18 +157,26 @@ def _normalize_transformer_inputs(
     if means is None or stds is None:
         raise ValueError("Both means and stds must be provided for normalization.")
 
-    widths = [features.shape[-1] for features in inputs]
+    widths = [
+        features.shape[1] * features.shape[2]
+        if features.ndim == 3
+        else features.shape[-1]
+        for features in inputs
+    ]
     if means.shape[-1] != sum(widths) or stds.shape[-1] != sum(widths):
         raise ValueError(
             "Transformer particle means and standard deviations must match "
-            "the concatenated cell, track, and flat feature widths."
+            "the flattened cell, track, and flat feature widths."
         )
     means_by_modality = torch.split(means, widths, dim=-1)
     stds_by_modality = torch.split(stds, widths, dim=-1)
-    return tuple(
-        (features - mean) / std
-        for features, mean, std in zip(inputs, means_by_modality, stds_by_modality)
-    )
+    normalized = []
+    for features, mean, std in zip(inputs, means_by_modality, stds_by_modality):
+        if features.ndim == 3:
+            mean = mean.reshape(features.shape[-1], features.shape[1]).transpose(0, 1)
+            std = std.reshape(features.shape[-1], features.shape[1]).transpose(0, 1)
+        normalized.append((features - mean) / std)
+    return tuple(normalized)
 
 def _tuple_unpack_to_device(
     data: tuple,
@@ -189,8 +197,8 @@ def _tuple_unpack_to_device(
 
     Returns:
     - tuple: ``(inputs, eventwise_features, targets, domain_targets)``.
-      With ``use_transformer=True``, inputs is a tuple of cell, track, and
-      flat tensors. Otherwise inputs is a tensor for standard samples or a
+      With ``use_transformer=True``, inputs is a tuple of cell and track
+      node sequences plus flat features. Otherwise inputs is a tensor for standard samples or a
       pair of tensors for pair samples; ``domain_targets`` is None when the
       batch has no domain labels.
     """
@@ -226,9 +234,8 @@ def _tuple_unpack_to_device(
         inputs_1, inputs_2 = inputs_1.to(device, non_blocking=True), inputs_2.to(device, non_blocking=True)
         inputs = (inputs_1, inputs_2)
     elif len(data) == 6:
-        inputs = torch.cat(
-            [feature.to(device, non_blocking=True) for feature in data[:3]],
-            dim=1,
+        inputs = dataset_classes._flatten_particle_features(
+            tuple(feature.to(device, non_blocking=True) for feature in data[:3])
         )
     return inputs, eventwise_features, targets, domain_targets
 
@@ -1375,7 +1382,7 @@ def compressed_training_function(
             "legacy variance or synthetic-background models."
         )
 
-    data_type = data_loading.particle_feature_name(particle_type)
+    data_type = misc_functions._particle_feature_name(particle_type)
     if fallback_source is None:
         fallback_source = data_type
 
@@ -1529,9 +1536,18 @@ def compressed_training_function(
             )
         with torch.no_grad():
             sample = train_dataset[0]
-            model(
-                *(feature.unsqueeze(0).to(device) for feature in sample[:4])
-            )
+            sample_inputs = [
+                feature.unsqueeze(0).to(device) for feature in sample[:4]
+            ]
+            if domain_input:
+                sample_domain = sample[5].reshape(1).to(
+                    device=device,
+                    dtype=sample_inputs[3].dtype,
+                )
+                sample_inputs[3] = torch.column_stack(
+                    (sample_inputs[3], sample_domain)
+                )
+            model(*sample_inputs)
         embedding_size = model.class_token.shape[-1]
 
     if variance_target:

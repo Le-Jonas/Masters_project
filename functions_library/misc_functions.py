@@ -9,7 +9,12 @@ import matplotlib.pyplot as plt
 from datetime import date
 
 from .model_training import predict
-from .dataset_classes import H5EgammaDataset, ZPairDataset, H5EgammaDatasetWrapper
+from .dataset_classes import (
+    H5EgammaDataset,
+    ZPairDataset,
+    H5EgammaDatasetWrapper,
+    _flatten_particle_features,
+)
 
 
 def _particle_feature_name(particle_type: str) -> str:
@@ -396,7 +401,8 @@ def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size 
         if loader is None:
             if len(sampled_data[0]) == 6:
                 features = torch.stack([
-                    torch.cat(sample[:3]) for sample in sampled_data
+                    _flatten_particle_features(tuple(sample[:3]), batched=False)
+                    for sample in sampled_data
                 ]).double()
                 event_features = torch.stack([
                     sample[3] for sample in sampled_data
@@ -410,7 +416,7 @@ def compute_mean_std(dataset : Dataset, sample_size : int = 100_000, batch_size 
                 ]).double()
         else:
             if len(sampled_data) == 6:
-                features = torch.cat(sampled_data[:3], dim=1)
+                features = _flatten_particle_features(tuple(sampled_data[:3]))
                 event_features = sampled_data[3]
             else:
                 features, event_features, _, _ = sampled_data

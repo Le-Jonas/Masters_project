@@ -296,6 +296,11 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
         except IndexError:
             variance_target = False
 
+        if nn_model == neural_models.DetectorGraphTransformer:
+            use_transformer = True
+        else:
+            use_transformer = False
+
 
         model_kwargs = model_kwargs_dict[variable]
         optimizer_kwargs = optimizer_kwargs_dict[variable]
@@ -357,6 +362,7 @@ def _train(n_epoch : int, save_model : bool = True, trial = None):
                 create_synthetic_background = synthetic_background,
                 muon_skip_particle_input_projection = False,
                 particle_type = particle_type,
+                use_transformer = use_transformer
             )
             if save_model:
                 torch.save(model.state_dict(), f"./{particle_type}_library/models_library/model_{variable_name}.pth")
@@ -587,18 +593,18 @@ if __name__ == "__main__":
     else:
         raise ValueError("Invalid particle type. Choose from 'electron', 'muon', or 'tau'.")
 
-    system_string = "Desktop/Masters" #Laptop path
-    #system_string = "Coding/Master" #Desktop path
+    #system_string = "Desktop/Masters" #Laptop path
+    system_string = "Coding/Master" #Desktop path
 
     npy_training = None #f"./{particle_type}_library/subset_library" #Method to use preprocessed npy files for training and writing. Much faster but only small subset
     npy_lr_modify = False#True
-    variables = ["origin"]
+    variables = ["pt"]
 
     time_start = time.perf_counter()
     #_write("model_to_csv")
     #_write("data_to_csv")
-    #_train(10, save_model=True)
-    _plot("std_plot")
+    _train(10, save_model=False)
+    #_plot("std_plot")
     #_test(100)
     #_optimize(30)
     #_test_optimization("./optuna_results")

@@ -80,6 +80,31 @@ def _concatenate_feature_rows(
     return np.concatenate(blocks)
 
 
+def _flatten_particle_features(
+    features: tuple[torch.Tensor, ...],
+    batched: bool = True,
+) -> torch.Tensor:
+    """Flatten node features in the original field-major order and concatenate them."""
+    flattened = []
+    for feature in features:
+        if batched and feature.ndim == 3:
+            feature = feature.transpose(1, 2).reshape(feature.shape[0], -1)
+        elif batched and feature.ndim != 2:
+            raise ValueError(
+                "Particle features must have shape (batch, fields) or "
+                "(batch, nodes, fields)."
+            )
+        elif not batched and feature.ndim == 2:
+            feature = feature.transpose(0, 1).reshape(-1)
+        elif not batched and feature.ndim != 1:
+            raise ValueError(
+                "Unbatched particle features must have shape (fields,) or "
+                "(nodes, fields)."
+            )
+        flattened.append(feature)
+    return torch.cat(flattened, dim=1 if batched else 0)
+
+
 def _row_count(rows: np.ndarray | dict[str, np.ndarray]) -> int:
     if isinstance(rows, dict):
         if not rows:
@@ -330,9 +355,10 @@ class H5EgammaDataset(Dataset):
 
     It supports feature selection, finite-value row filtering, deterministic
     sampling from optional mixed files, and batched reads through
-    ``__getitems__``. Each item contains cell features, track features, other
-    particle features, eventwise features, target values, and a domain label
-    (0 for a main file, 1 for a mixed file).
+    ``__getitems__``. Cell and track features are returned as
+    ``(nodes, fields)`` tensors; other particle and eventwise features remain
+    flat. Each item also contains target values and a domain label (0 for a
+    main file, 1 for a mixed file).
 
     Arguments:
     - files (str or list of str or Path): Main HDF5 file path(s).
@@ -509,6 +535,16 @@ class H5EgammaDataset(Dataset):
                         self._field_widths[feature][name] = _field_width(
                             h5_file[feature], name
                         )
+
+        self._node_counts = {}
+        for feature in ("cells", "tracks"):
+            widths = list(self._field_widths.get(feature, {}).values())
+            if len(set(widths)) > 1:
+                raise ValueError(
+                    f"All {feature} fields must have the same node count; "
+                    f"found widths {widths}."
+                )
+            self._node_counts[feature] = widths[0] if widths else 0
 
         self.fields = []
         for feature in [*self.features, "eventwise"]:
@@ -771,7 +807,7 @@ class H5EgammaDataset(Dataset):
     def _separate_particle_features(
         self, features: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Split the flattened particle vector into cells, tracks, and remaining features."""
+        """Split flattened features and arrange cells/tracks as node sequences."""
         feature_blocks = {}
         offset = 0
         for feature_name in self.features:
@@ -786,9 +822,19 @@ class H5EgammaDataset(Dataset):
             )
 
         empty = features.new_empty((0,))
-        cell_features = feature_blocks.pop("cells", empty)
-        track_features = feature_blocks.pop("tracks", empty)
+        cell_values = feature_blocks.pop("cells", empty)
+        track_values = feature_blocks.pop("tracks", empty)
         other_features = torch.cat(list(feature_blocks.values())) if feature_blocks else empty
+
+        def as_node_sequence(feature_name: str, values: torch.Tensor) -> torch.Tensor:
+            field_count = len(self._field_names.get(feature_name, ()))
+            node_count = self._node_counts[feature_name]
+            if not field_count:
+                return values.new_empty((0, 0))
+            return values.reshape(field_count, node_count).transpose(0, 1).contiguous()
+
+        cell_features = as_node_sequence("cells", cell_values)
+        track_features = as_node_sequence("tracks", track_values)
         return cell_features, track_features, other_features
 
     def _eventwise_feature_matrix(
@@ -1261,7 +1307,8 @@ class H5EgammaDataset(Dataset):
         - index (int): The global index of the data row to retrieve.
 
         Returns:
-        - tuple: ``(cell_features, track_features, other_particle_features,
+        - tuple: ``(cell_features[nodes, fields],
+          track_features[nodes, fields], other_particle_features,
           eventwise_features, target, domain_target)``.
         """
         file_index, h5_file, local_index = self._get_file_and_row(index)
@@ -1303,7 +1350,8 @@ class H5EgammaDataset(Dataset):
 
         Returns:
         - list: When ``target_only`` is True, a list of target tensors;
-          otherwise a list of ``(cell_features, track_features,
+          otherwise a list of ``(cell_features[nodes, fields],
+          track_features[nodes, fields],
           other_particle_features, eventwise_features, target, domain_target)``
           tuples.
         """
@@ -1598,11 +1646,22 @@ class H5EgammaDatasetWrapper(Dataset):
             }
         else:
             self._feature_indices = np.asarray(feature_indices, dtype=np.int64)
+
+            def node_field_indices(feature: str, indices: list[int]) -> np.ndarray:
+                if not indices:
+                    return np.empty(0, dtype=np.int64)
+                node_count = dataset._node_counts[feature]
+                return np.unique(
+                    np.asarray(indices, dtype=np.int64) // node_count
+                )
+
             self._cell_feature_indices = np.asarray(
-                cell_feature_indices, dtype=np.int64
+                node_field_indices("cells", cell_feature_indices),
+                dtype=np.int64,
             )
             self._track_feature_indices = np.asarray(
-                track_feature_indices, dtype=np.int64
+                node_field_indices("tracks", track_feature_indices),
+                dtype=np.int64,
             )
             self._other_feature_indices = np.asarray(
                 other_feature_indices, dtype=np.int64
@@ -1634,8 +1693,8 @@ class H5EgammaDatasetWrapper(Dataset):
             target,
             domain_target,
         ) = item
-        cell_features = cell_features[self._cell_feature_indices.tolist()]
-        track_features = track_features[self._track_feature_indices.tolist()]
+        cell_features = cell_features[:, self._cell_feature_indices.tolist()]
+        track_features = track_features[:, self._track_feature_indices.tolist()]
         other_features = other_features[self._other_feature_indices.tolist()]
         eventwise_features = eventwise_features[self._eventwise_indices.tolist()]
         if target.numel():

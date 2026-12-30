@@ -4,7 +4,8 @@ from functions_library import neural_models, training_classes, dataset_classes
 model_kwargs_dict_electron = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
     "phi" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
@@ -16,7 +17,8 @@ model_kwargs_dict_electron = {
 model_kwargs_dict_muon = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
     "phi" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
@@ -28,7 +30,8 @@ model_kwargs_dict_muon = {
 model_kwargs_dict_tau = {
     "type" : {"particle_hidden_sizes": [1024, 512, 256, 256], "event_hidden_sizes" : [64, 32, 32, 32, 8], "consolidation_hidden_sizes" : [256, 128, 128, 32], "output_size" : 1},
     "isolation" : {"particle_hidden_sizes": [512, 256, 128, 128], "event_hidden_sizes" : [48, 24, 8], "consolidation_hidden_sizes" : [128, 128, 128, 128, 32], "output_size" : 1},
-    "pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
+    "pt" : {"d_model" : 128, "nhead" : 4, "num_layers" : 4, "dim_feedforward" : 512, "output_size" : 1},
+    #"pt" : {"particle_hidden_sizes": [256, 256, 128, 64, 64], "event_hidden_sizes" : [128, 64, 64, 64, 16], "consolidation_hidden_sizes" : [48, 12], "output_size" : 1},
     "pt_logvar" : {"particle_hidden_sizes": [64, 32, 32, 16, 16], "event_hidden_sizes" : [64, 48, 16], "consolidation_hidden_sizes" : [16, 4], "output_size" : 1},
     "eta" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
     "phi" : {"particle_hidden_sizes": [1024, 256, 256, 256, 256, 256, 64, 32], "event_hidden_sizes" : [64, 64, 16, 8], "consolidation_hidden_sizes" : [32, 32, 32, 8], "output_size" : 1},
@@ -114,7 +117,7 @@ optimizer_kwargs_dict_tau = {
 variable_kwargs_dict = {
     "type" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : tnn.BCEWithLogitsLoss(), "binary_target" : 2, "norm_target" : False, "gev_target" : False, "y_field": [["truthType", "passid_VeryLoose"], ["passid_Medium", "passid_VeryLoose"]]},
     "isolation" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : tnn.BCEWithLogitsLoss(), "binary_target" : 1, "norm_target" : False, "gev_target" : False, "y_field": [["passiso_Loose_VarRad"], ["passiso_Loose_VarRad"]]},
-    "pt" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : training_classes.LogCoshLoss(), "binary_target" : False, "norm_target" : False, "gev_target" : True, "y_field": [["pt", "truthType"], ["pt", "passid_Tight"]]},
+    "pt" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.DetectorGraphTransformer, "loss_function" : training_classes.LogCoshLoss(), "binary_target" : False, "norm_target" : False, "gev_target" : True, "y_field": [["pt", "truthType"], ["pt", "passid_Tight"]]},
     "pt_logvar" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : training_classes.GaussianVarianceNLLLoss(), "binary_target" : False, "norm_target" : False, "gev_target" : True, "y_field": [["pt", "truthType"], ["pt", "passid_Tight"]]},
     "eta" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : tnn.MSELoss(), "binary_target" : False, "norm_target" : False, "gev_target" : False, "y_field": [["eta", "truthType"], ["eta", "passid_Tight"]]},
     "phi" : {"dataset": dataset_classes.H5EgammaDataset, "nn_model" : neural_models.ParticleOriginNetwork, "loss_function" : training_classes.AngularMSELoss(), "binary_target" : False, "norm_target" : False, "gev_target" : False, "y_field": [["phi", "truthType"], ["phi", "passid_Tight"]]},

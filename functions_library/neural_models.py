@@ -375,11 +375,11 @@ class DetectorGraphTransformer(nn.Module):
     """
     Encode detector cells, tracks, flat particle features, and event features.
 
-    Cell and track inputs may be sequences with shape ``(batch, nodes,
-    features)`` or flattened dataset vectors with shape ``(batch, values)``.
-    For flattened vectors, pass the number of fields per node through
-    ``cell_features_per_node`` and ``track_features_per_node``. The vectors
-    are interpreted in field-major order, matching ``H5EgammaDataset``.
+    Cell and track inputs use sequences with shape ``(batch, nodes,
+    features)``. Flattened vectors with shape ``(batch, values)`` remain
+    supported for compatibility; pass the number of fields per node through
+    ``cell_features_per_node`` and ``track_features_per_node``. Flattened
+    vectors are interpreted in field-major order.
     Flat and event features each become a context token. Padding masks use
     ``True`` for padded nodes.
 
